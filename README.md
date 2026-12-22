@@ -4,6 +4,10 @@
   <img src="docs/assets/openfurryaf_hero_banner.png" alt="OpenFurryAF-Data Hero Banner (FPW UIKIT)" width="100%">
 </p>
 
+<p align="center">
+  <a href="https://github.com/ye602a/OpenFurryAF-Data/actions/workflows/ci.yml"><img src="https://github.com/ye602a/OpenFurryAF-Data/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
+</p>
+
 **跨品牌兽装自动对焦（AF）开放数据规范、AI Agent 友好脱敏标注流程与净室数据基建。**
 
 > **给毛主与兽圈朋友先说一句大白话**：这不是“拿兽装照片喂 AI 画图 / 炼丹”！我们做的是像手机“人脸绿框”、相机原厂“动物眼控对焦”一样的**纯找眼睛坐标技术**——**不画图、不学画风、不认圈名、公开 GitHub 永远 0 张真实原图、毛主随时可撤回**。👉 [60 秒大白话 Q&A（欢迎直接转发给毛主）](docs/FAQ_for_fursuiters.md)
