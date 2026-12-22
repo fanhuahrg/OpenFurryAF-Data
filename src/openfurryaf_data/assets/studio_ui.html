@@ -1,0 +1,1575 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>OpenFurryAF Studio · 标注工作台</title>
+<style>
+/* UI Design Spec: FPW UIKIT Obsidian (暗房红黑) — Author: 折纸千野 */
+:root{
+  color-scheme:dark;--bg:#0d0d0e;--panel:#151517;--line:rgba(255,255,255,.094);--raised:#1d1d21;
+  --ink:#f4f2ed;--dim:#aca9a2;--accent:#e04426;--ok:#4cc984;--warning:#e5a94c;
+  --error:#ff6b57;--hint:#cea6ff;--mask:#f472b6;--body:#4cc984;--head:#38bdf8;--eye:#e5a94c;
+  font:13px/1.55 "Google Sans Flex","Source Han Sans SC","PingFang SC","Microsoft YaHei UI","Noto Sans SC",sans-serif;
+  font-variant-numeric:tabular-nums;background:var(--bg);color:var(--ink)
+}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#35353c transparent}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-rows:52px minmax(0,1fr);overflow:hidden}
+[hidden]{display:none!important}
+button,select,input{font:inherit;color:inherit;accent-color:var(--accent)}
+button,select{background:transparent;border:1px solid transparent;border-radius:8px;cursor:pointer;padding:6px 9px}
+button{display:inline-flex;gap:5px;align-items:center;justify-content:center;white-space:nowrap;line-height:1.45}
+button:hover:enabled,select{background:#27272c}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+button:disabled{opacity:.4;cursor:default}
+button[aria-pressed=true]{color:#ffd4c8;background:rgba(224,68,38,.18);border-color:rgba(224,68,38,.52)}
+.primary,.primary:hover:enabled{background:var(--accent);color:#ffffff;font-weight:700}
+.primary:hover:enabled{filter:brightness(1.08)}
+.outline{border-color:rgba(255,255,255,.16);background:#1b1b1f}
+.flex,header,.actions,.pill,.dock,.filters,.line,.chips,.status{display:flex;align-items:center;gap:7px}
+.line{justify-content:space-between;min-width:0}
+.grow{flex:1;min-width:0}
+.wrap,.chips{flex-wrap:wrap}
+.ellipsis{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+.dim,small,kbd{color:var(--dim)}
+small,kbd,.small,.chips button,.filters button{font-size:12px}
+kbd{font-family:inherit;font-weight:700;line-height:1.45}
+button kbd{display:inline-block;min-width:19px;padding:0 4px;color:inherit;border:1px solid #8595ad66;border-bottom-width:2px;border-radius:5px;background:#97adc11a;font-size:11px}
+.primary kbd{background:#ffffff42;border-color:#123e3e55}
+.error{color:var(--error)}.warning{color:var(--warning)}.ok{color:var(--ok)}.hint{color:var(--hint)}
+h2,h3,p{margin:0}h2{font-size:14px}h3{font-size:13px}
+svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+header,aside{background:var(--panel)}
+header{padding:0 14px;border-bottom:1px solid var(--line);gap:12px}
+.brand{font-size:16px;font-weight:700;white-space:nowrap;letter-spacing:-.5px}
+.brand svg{width:25px;height:25px;color:var(--accent)}
+.brand span{font-weight:400;color:var(--accent)}
+.pill,#manifest{background:var(--raised);border-radius:6px;padding:4px 8px;font-size:12px;white-space:nowrap}
+#manifest{max-width:14vw;color:var(--dim)}
+#metrics{overflow:auto;scrollbar-width:none}
+#metrics b{font-weight:600}
+.actions{gap:4px}
+main{display:grid;grid-template-columns:220px minmax(0,1fr) 300px;min-height:0}
+aside,.stage{min-height:0;min-width:0}
+.left{border-right:1px solid var(--line);display:flex;flex-direction:column}
+.left>div:first-child,.block{padding:13px 14px;border-bottom:1px solid var(--line)}
+.filters{gap:4px;flex-wrap:wrap;margin:10px -4px 0}
+.filters button,.chips button{padding:4px 7px}
+.filters button{color:var(--dim)}
+#queue,#inspector,.results{overflow:auto;overscroll-behavior:contain}
+#queue{flex:1;padding:5px}
+.row{width:100%;display:grid;grid-template-columns:24px minmax(0,1fr) auto 19px 9px;text-align:left;padding:9px 7px;font-size:12px;border-left:2px solid transparent}
+.badge{padding:2px 6px;border-radius:6px;font-size:11px;line-height:1.5}
+.draft_auto{color:var(--warning);background:#42311c}
+.approved{color:var(--ok);background:#19392e}
+.rejected{color:#b3bdcc;background:#303642;text-decoration:line-through}
+.row[aria-current=true]{background:rgba(224,68,38,.14);border-left-color:var(--accent)}
+.row .name{direction:rtl;text-align:left;unicode-bidi:plaintext}
+.dot{width:7px;height:7px;background:currentColor;border-radius:50%;display:inline-block}
+.type{border-radius:4px;text-align:center;color:#99c4fa;background:#243147}
+.type.neg{background:#362e47;color:#d6b5ff}
+.legend{display:flex;justify-content:space-between;padding:10px;border-top:1px solid var(--line);font-size:11px}
+.legend span{display:flex;align-items:center;gap:4px}
+.stage{display:grid;grid-template-rows:auto minmax(0,1fr) auto;position:relative;overflow:hidden}
+.tip{margin:6px auto;padding:0 10px;color:#b2bbcc;font-size:12px;text-align:center}
+#layers{display:flex;align-items:center;max-height:18vh;overflow:auto;justify-content:center;flex-wrap:wrap;gap:4px;padding:0 5px 5px}
+#layers button{padding:4px 7px;font-size:12px;background:var(--raised);border-color:#353e50;color:var(--ink)}
+#layers .dot{color:var(--layer);flex:none}
+#layers button[aria-pressed=false]{opacity:.55;background:transparent}
+#layers button:hover{opacity:1;border-color:var(--layer)}
+#layers .model{display:flex;gap:2px;max-width:100%}
+#layers .model button:first-child{min-width:0}
+#layers .model .ellipsis{max-width:13em}
+#layers .adopt{font-size:11px;color:var(--accent);padding:4px}
+#layers small{font-size:11px;text-align:center}
+#viewport{position:relative;overflow:hidden;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none}
+#empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;color:var(--dim);padding:20px;overflow-wrap:anywhere}
+footer{padding:4px 10px 9px;min-width:0}
+.status{margin:0 auto 6px;justify-content:space-between;font-size:12px;color:var(--dim)}
+.status button{padding:3px 6px}
+.dock,#maskBar{margin:auto;justify-content:center;flex-wrap:wrap;background:#17171a;border:1px solid rgba(255,255,255,.15);border-radius:12px;gap:3px;padding:5px;width:fit-content;box-shadow:0 2px 6.5px rgba(0,0,0,.36),0 11px 32px rgba(0,0,0,.34)}
+.dock button,#maskBar button{padding:6px;font-size:12px;gap:4px}
+.dock button[aria-pressed=true]{color:var(--tool,var(--accent));background:#25252b;border-color:currentColor}
+.dock svg{color:var(--tool,currentColor)}
+#maskBar{margin-block:0 6px;border-color:#733e61;color:#ffd4ec;gap:6px;font-size:12px}
+#maskBar input{width:82px;accent-color:var(--mask)}
+#maskBar .primary{background:var(--mask);color:#38162b}
+#maskBar select{padding:3px}
+#toast{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);background:#242c38f5;border:1px solid #394357;box-shadow:0 5px 18px #0006;padding:8px 14px;border-radius:8px;pointer-events:none;width:max-content;max-width:94%;overflow-wrap:anywhere}
+#inspector{border-left:1px solid var(--line)}
+.review{position:sticky;top:0;z-index:1;background:var(--panel);box-shadow:0 5px 10px #0002}
+.review .line+div{display:grid;grid-template-columns:1.25fr 1fr;gap:6px}
+.review button{padding:9px 3px}
+.review .reject{color:#ffacaf;border-color:#77444c}
+#closeMask{background:#58344b;border-color:var(--mask);font-weight:700}
+#toast.warning{background:#382c17;border-color:#9a722e}
+.block>*+*{margin-top:9px}
+.block .sub{display:block;margin-top:6px}
+.block button{font-size:12px}
+.chips{display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:8px}
+.chips button{background:var(--raised);border:1px solid #364153;color:#cbd5e4;border-radius:10px;min-height:40px;padding:8px 12px;font-size:13px;font-weight:500;justify-content:space-between;white-space:normal;text-align:left}
+.chips button[aria-pressed=true]{background:#1e3d3d;border-color:var(--accent);color:#a4fff0}
+.chips button[aria-pressed=true]::after{content:"✓";color:var(--accent);font-weight:700}
+.chips button:active{transform:translateY(1px)}
+.split{display:grid;grid-template-columns:auto 1fr;gap:4px}
+.split button{padding:6px 3px;white-space:normal}
+.flags{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.flags button{justify-content:space-between;border-color:#303746}
+.notice{display:block;padding:7px 9px;text-align:left;width:100%;background:#ffffff06;border-left:2px solid;white-space:normal;overflow-wrap:anywhere;cursor:default}
+button.notice{cursor:pointer}
+.notice.error{background:#391f28}.notice.warning{background:#332b20}.notice.hint{background:#2c233c}
+.tree{padding:2px 0;gap:3px}
+.tree button{padding:4px 7px}
+.tree button:first-child{justify-content:flex-start}
+.tree button:last-child:hover{color:var(--error)}
+.group{padding-top:5px;color:var(--dim);font-size:12px}
+.swatch{width:10px;height:10px;border:2px solid;border-radius:2px}
+dialog{border:1px solid #384050;border-radius:14px;color:var(--ink);background:var(--panel);width:min(620px,94vw);padding:0;box-shadow:0 28px 100px #0009}
+dialog::backdrop{background:#070a10b8;backdrop-filter:blur(4px)}
+dialog .line{padding:14px 20px;border-bottom:1px solid var(--line)}
+dialog h2{font-size:16px}
+.results{max-height:72vh;padding:18px 20px;overflow-wrap:anywhere}
+.results>*+*{margin-top:10px}
+#modal.cards{width:min(970px,95vw)}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.grid button{display:flex;align-items:flex-start;text-align:left;justify-content:start;flex-direction:column;padding:14px;white-space:normal;gap:9px}
+.grid kbd,.help kbd{background:#303947;padding:2px 7px;border-radius:4px;color:var(--ink)}
+.grid button:hover kbd{background:var(--accent);color:var(--bg)}
+.help{display:grid;grid-template-columns:auto 1fr;gap:9px 14px;align-items:center}
+.help kbd{justify-self:start}
+code{display:block;user-select:all;white-space:normal;word-break:break-all;background:var(--bg);padding:10px;border-radius:6px}
+@media(max-width:1360px){
+  header{padding:0 8px;gap:7px}.pill,#manifest{padding:4px 6px}#metrics{gap:4px}
+  header button{padding:6px;font-size:12px}.dock svg{display:none}
+}
+@media(max-width:1200px){
+  main{grid-template-columns:195px minmax(0,1fr) 276px}
+  #manifest{max-width:8vw}.brand{font-size:14px}.actions button svg{display:none}
+  .block{padding:11px}.dock button{padding:4px 5px}
+}
+@media(max-width:1000px){
+  main{grid-template-columns:165px minmax(0,1fr) 245px}
+  .brand span,#manifest,.actions .optional{display:none}
+  .row{grid-template-columns:20px minmax(0,1fr) auto 16px 7px;padding:8px 3px;gap:3px}
+  .review .line+div{grid-template-columns:1fr}
+  .legend{flex-wrap:wrap}.block{padding:9px}.split{grid-template-columns:1fr}
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:760px){
+  main{grid-template-columns:minmax(0,1fr)}
+  aside{position:fixed;z-index:2;top:52px;bottom:0;width:min(300px,88vw);box-shadow:0 12px 36px #0008}
+  #inspector{right:0}aside:not(.open){display:none}
+  #metrics,.brand{display:none}header{justify-content:space-between;overflow:auto}
+  .mobile{display:inline-flex!important}.tip{margin:5px;font-size:11px}
+}
+.mobile{display:none}
+#mobileStats{white-space:normal;overflow-wrap:anywhere;margin-top:6px}
+@media(max-width:760px){
+  #left>div:first-child{max-height:45%;overflow:auto}
+  .dock button{padding:4px 5px}
+  #maskBar{max-height:22vh;overflow:auto}
+  .status{gap:3px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand flex">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4m0 6v4a2 2 0 0 1-2 2h-4m-6 0H5a2 2 0 0 1-2-2v-4"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
+    OpenFurryAF <span>Studio</span>
+  </div>
+  <button class="mobile" id="showLeft">队列</button>
+  <div id="manifest" class="ellipsis">读取清单…</div>
+  <div id="metrics" class="flex grow"></div>
+  <div class="actions">
+    <button id="lint" class="outline" disabled>全局体检</button>
+    <button id="package" class="primary" disabled>打包提交</button>
+    <button id="help" title="快捷键帮助 (?)"><span class="optional">快捷键帮助</span><kbd>?</kbd></button>
+    <button id="exit">安全退出</button>
+  </div>
+  <button class="mobile" id="showRight">属性</button>
+</header>
+<main>
+  <aside class="left" id="left">
+    <div>
+      <div class="line"><h2>图片队列</h2><small id="count"></small></div>
+      <small id="mobileStats" class="mobile"></small>
+      <div class="filters" id="filters"></div>
+    </div>
+    <div id="queue"></div>
+    <div class="legend">
+      <span><i class="dot ok"></i>通过</span><span><i class="dot warning"></i>告警</span>
+      <span><i class="dot error"></i>错误</span><span><i class="dot dim"></i>未标</span>
+    </div>
+  </aside>
+  <section class="stage">
+    <div>
+      <div class="tip">全身主体(Q) 必须从头顶包住兽头 · 兽头(W) 残头≥12%必标 · 兽眼(E) 露出&lt;30%不标 · 毛爪/玩偶禁标兽头</div>
+      <div id="layers" role="group" aria-label="人工标注与模型对照层显隐开关"></div>
+    </div>
+    <div id="viewport">
+      <canvas id="photo" tabindex="0" aria-label="图片标注画布"></canvas>
+      <div id="empty">正在加载工作台…</div>
+      <div id="toast" role="status" hidden></div>
+    </div>
+    <footer>
+      <div id="maskBar" class="flex" hidden>
+        <button id="closeMask">关闭打码 <kbd>Esc</kbd></button>
+        <span id="regions"></span>
+        <select id="mode" aria-label="打码方式"><option value="mosaic">马赛克</option><option value="blur">高斯模糊</option></select>
+        <label class="flex">强度<input type="range" id="strength" min="4" max="64" value="18"><output id="level">18</output></label>
+        <button class="primary" id="apply">应用脱敏打码</button>
+        <button id="revert">撤销上次打码</button>
+        <button id="clear">清空待打码框</button>
+      </div>
+      <div class="status">
+        <div class="flex grow">
+          <button id="prev" title="上一张" disabled><kbd>A</kbd> ←</button><button id="next" title="下一张" disabled>→ <kbd>D</kbd></button>
+          <span class="ellipsis" id="info"></span>
+        </div>
+        <button id="save" title="保存本图 (Ctrl+S)" disabled>尚未载入</button>
+      </div>
+      <div class="dock" id="dock" role="group" aria-label="标注工具"></div>
+    </footer>
+  </section>
+  <aside id="inspector" aria-label="图片属性"></aside>
+</main>
+<dialog id="modal" aria-labelledby="title">
+  <div class="line"><h2 id="title"></h2><button id="close">关闭 <kbd>Esc</kbd></button></div>
+  <div id="content" class="results"></div>
+</dialog>
+<script>
+"use strict";
+const token = new URLSearchParams(window.location.search).get("token");
+window.history.replaceState({}, "", window.location.pathname);
+
+const $ = id => document.getElementById(id);
+const canvas = $("photo"), ctx = canvas.getContext("2d"), modal = $("modal");
+const names = {body:"全身主体（含头）", head:"兽头", eye:"兽眼"};
+const colors = {body:"#22c55e", head:"#38bdf8", eye:"#f59e0b", mask:"#f472b6", hint:"#a855f7"};
+const tags = {
+  kemono:"日系", kig:"面具系", realistic:"写实", western_toony:"欧美卡通", dragon_avian_other:"龙鸟异形", mixed:"混合",
+  studio_or_commission:"棚拍 / 约拍", convention_indoor:"漫展室内", outdoor_natural:"户外自然光",
+  action_motion:"运动", low_light_stage:"暗光舞台", multi_character_group:"多角色合照", closeup_portrait:"近景特写", distant_wide:"远景广角"
+};
+const flags = {t:["truncated","残头"], o:["occluded","遮挡"], b:["blurry","微糊"], s:["small","远小"]};
+const tools = [
+  ["select","选择","V","M5 3l14 10-7 1-4 6z"],
+  ["body",names.body,"Q","M5 9V4h5m4 0h5v5m0 6v5h-5m-4 0H5v-5M9 8h6v8H9z"],
+  ["head",names.head,"W","M4 4l6 4h4l6-4v11l-8 6-8-6zM9 13h.1m5.9 0h.1"],
+  ["eye",names.eye,"E","M2 12Q12-2 22 12Q12 26 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
+  ["mask","路人打码","M","M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"],
+  ["negative","难负例","N"],["parent","切父头","Tab"],["delete","删除","Del"],["undo","撤销","Ctrl+Z"],["reset","复位视图","R"]
+];
+const filters = ["全部","待审自动标","未标","告警","已通过","已退回","难负例"];
+const reviews = {unreviewed:"未审核",draft_auto:"待审",approved:"已通过",rejected:"已退回"};
+const reviewOf = r => r.review_status ?? "unreviewed";
+const statusNames = {ok:"通过",warning:"告警",error:"错误",unlabeled:"未标"};
+const historyById = new Map(), pending = new Map(), controls = new Map();
+let state, rec, index = -1, filter = 0, selected = null, tool = "select", showHints = true, showHuman = true;
+const visibleModels = new Set();
+const models = () => state?.model_overlays || [];
+const modelBoxes = model => Object.hasOwn(model.by_image,rec?.image_id) ? model.by_image[rec.image_id] : [];
+let picture, loadId = 0, zoom = 1, pan = [0,0], drag, space = false, frame, toastTimer;
+let dirty = false, revision = 0, saving, saveTimer, failure, busy = false, closed = false;
+const anns = () => rec?.annotations || [];
+const current = () => anns().find(a => a.ann_id === selected);
+const negative = r => r.sample_type === "hard_negative";
+const l2 = r => r.consent_tier === "L2_public_scrubbed";
+const qcModel = () => models().find(m => m.slot===state.qc_hint_slot);
+const hints = () => {
+  const model = qcModel();
+  const items = state.qc_hints?.[rec?.image_id];
+  return Array.isArray(items) && (model ? visibleModels.has(model.slot) : showHints) ? items : [];
+};
+const regions = () => pending.get(rec?.image_id) || [];
+const historyForImage = () => historyById.get(rec?.image_id) || [];
+const clamp = (v,min=0,max=1) => Math.min(max, Math.max(min,v));
+
+function node(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+}
+function onClick(el,action) {
+  el.onclick = e => {
+    if (busy || drag || closed) return;
+    // 鼠标操作后将快捷键交还画布，键盘聚焦的按钮保留原生 Enter 行为。
+    if (rec && !modal.open && e?.detail) canvas.focus({preventScroll:true});
+    action();
+  };
+}
+function button(label, action, cls, active) {
+  const el = node("button", label, cls);
+  if (active != null) el.setAttribute("aria-pressed", String(active));
+  onClick(el,action);
+  return el;
+}
+function keyed(key,label,action,cls,active) {
+  const el = button(label,action,cls,active);
+  el.prepend(node("kbd",key));
+  return el;
+}
+function icon(path) {
+  const ns = document.querySelector(".brand svg").namespaceURI;
+  const svg = document.createElementNS(ns,"svg"), stroke = document.createElementNS(ns,"path");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  stroke.setAttribute("d",path);
+  svg.append(stroke);
+  return svg;
+}
+function line(...items) {
+  const el = node("div",null,"line");
+  el.append(...items);
+  return el;
+}
+function toast(message,cls="") {
+  $("toast").className = cls;
+  clearTimeout(toastTimer);
+  $("toast").textContent = message;
+  $("toast").hidden = false;
+  toastTimer = setTimeout(() => { $("toast").hidden = true; },3200);
+}
+function empty(message, retry) {
+  $("empty").hidden = !message;
+  $("empty").replaceChildren(node("p",message));
+  if (retry) $("empty").append(button("重新加载",retry,"outline"));
+}
+function dialog(title, cards=false) {
+  $("title").textContent = title;
+  $("content").replaceChildren();
+  modal.classList.toggle("cards",cards);
+  if (!modal.open) modal.showModal();
+  $("content").scrollTop = 0;
+  return $("content");
+}
+async function api(url, payload) {
+  if (!token) throw new Error("缺少会话令牌，请从启动命令提供的完整链接重新打开。");
+  const headers = {"X-OFAF-Token":token};
+  const options = {headers,cache:"no-store",redirect:"error"};
+  if (payload !== undefined) {
+    headers["Content-Type"] = "application/json";
+    if (payload.image_id) headers["If-Match"] = '"' + rec.sha256 + '"';
+    options.method = "POST";
+    options.body = JSON.stringify(payload);
+  }
+  let response;
+  try { response = await fetch(url,options); }
+  catch { throw new Error("无法连接本地服务，请检查工作台是否仍在运行。"); }
+  let data;
+  try { data = await response.json(); }
+  catch { throw new Error("服务返回的数据无法读取，请检查工作台状态。"); }
+  // A completed lint can contain errors. Keep both 200 reports and 422 findings navigable.
+  if (url==="/api/lint" && (response.ok || response.status===422) && Array.isArray(data.errors)) {
+    return {total_records:state.summary.total,...data};
+  }
+  if (!response.ok || !data.ok) {
+    const error = new Error(data.message || "请求失败（" + response.status + "）");
+    error.data = data;
+    throw error;
+  }
+  return data;
+}
+
+// 保存按版本串行执行。只有最新的响应能替换草稿，切图和打包都等待保存完成。
+function changed() {
+  revision++;
+  dirty = true;
+  failure = null;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => flush().catch(() => {}),400);
+  render();
+}
+function updateSaveStatus() {
+  const el = $("save");
+  el.textContent = busy ? "处理中…" : !rec ? "无可保存图片" : failure ? "保存失败 · 点击重试" : saving ? "保存中…" : dirty ? "待保存" : "已同步";
+  el.append(node("kbd","Ctrl+S"));
+  el.className = failure ? "error" : dirty ? "warning" : "ok";
+  el.title = failure?.message || "保存本图 (Ctrl+S)";
+}
+function saveRecord(review_status) {
+  const {image_id,sample_type,neg_category,style_tags,scene_tags,privacy_scrubbed,annotations} = rec;
+  return api("/api/record/save", {
+    image_id,sample_type,neg_category:neg_category ?? null,style_tags:style_tags || [],scene_tags,
+    privacy_scrubbed:privacy_scrubbed === true,review_status,annotations,label_source:rec.label_source
+  });
+}
+function acceptRecord(data) {
+  rec = state.records[index] = data.record;
+  state.record_lint[rec.image_id] = data.lint;
+  state.summary = data.summary;
+  dirty = false;
+  failure = null;
+}
+async function writeDraft() {
+  while (dirty) {
+    const version = revision;
+    const data = await saveRecord(reviewOf(rec));
+    if (version === revision) acceptRecord(data);
+  }
+}
+function flush() {
+  clearTimeout(saveTimer);
+  if (saving) return saving;
+  if (!dirty) return Promise.resolve();
+  failure = null;
+  saving = writeDraft().catch(error => {
+    failure = error;
+    toast("未保存 · " + error.message);
+    throw error;
+  }).finally(() => {
+    saving = null;
+    render();
+  });
+  updateSaveStatus();
+  return saving;
+}
+async function exclusive(action) {
+  if (busy || closed || drag) return;
+  busy = true;
+  updateSaveStatus();
+  try {
+    await flush();
+    await action();
+  } catch (error) {
+    if (error.data?.errors || error.data?.warnings || error.data?.error_code==="DRAFT_AUTO_UNREVIEWED") report(error.data);
+    else dialog("操作未完成").append(node("p",error.message,"error"));
+  } finally {
+    busy = false;
+    if (!closed) updateSaveStatus();
+  }
+}
+function review(status) {
+  if (!rec || !picture) return;
+  if (regions().length) return toast("请先应用或清空待打码框，再审核。","warning");
+  exclusive(async () => {
+    if (status==="approved") {
+      const errors = liveLint().errors;
+      if (errors.length) {
+        if (errors[0].ann_id!=null) selectBox(errors[0].ann_id);
+        return toast("暂不能通过 · "+errors[0].message,"warning");
+      }
+      if (!negative(rec) && !anns().length) return toast("请先画框，或按 N 选择困难负样本。","warning");
+    }
+    acceptRecord(await saveRecord(status));
+    render();
+    if (reviewOf(rec)!==status) return toast("审核状态未更新，请重试。","warning");
+    const next = adjacent(1);
+    if (next>=0) activate(next);
+    toast(reviews[status]+(next<0 ? "，已到当前队列末尾" : ""));
+  });
+}
+function remember(includeReview=false) {
+  const stack = historyForImage();
+  const snapshot = {annotations:anns(),sample_type:rec.sample_type,neg_category:rec.neg_category ?? null,selected};
+  if (includeReview || reviewOf(rec)==="draft_auto") {
+    snapshot.review_status = reviewOf(rec);
+    snapshot.label_source = rec.label_source ?? "manual";
+  }
+  stack.push(JSON.stringify(snapshot));
+  if (stack.length > 30) stack.shift();
+  historyById.set(rec.image_id,stack);
+}
+function undo() {
+  if (!rec) return;
+  const previous = historyForImage().pop();
+  if (!previous) return toast("本图没有可撤销的标注操作");
+  const {selected:id,...draft} = JSON.parse(previous);
+  selected = id;
+  showHuman = true;
+  Object.assign(rec,draft);
+  if (negative(rec) && tool!=="mask") setTool("select");
+  changed();
+}
+function recordLint(r) {
+  const result = state.record_lint[r.image_id] || {errors:[],warnings:[]};
+  return {errors:result.errors,warnings:result.warnings.filter(w => w.code!=="L2_UNSCRUBBED")};
+}
+function matches(r, id=filter) {
+  switch (id) {
+    case 1: return reviewOf(r)==="draft_auto";
+    case 2: return !negative(r) && !r.annotations.length;
+    case 3: {
+      const lint = r===rec && dirty ? liveLint() : recordLint(r);
+      return !!(lint.errors.length || lint.warnings.length);
+    }
+    case 4: return reviewOf(r)==="approved";
+    case 5: return reviewOf(r)==="rejected";
+    case 6: return negative(r);
+    default: return true;
+  }
+}
+function adjacent(direction) {
+  for (let i=index+direction;i>=0 && i<state.records.length;i+=direction) {
+    if (matches(state.records[i])) return i;
+  }
+  return -1;
+}
+function go(i, aid=null) {
+  if (i < 0) return toast("已到当前队列边界");
+  exclusive(() => activate(i,aid));
+}
+function activate(i, aid=null) {
+  rec = state.records[i];
+  index = i;
+  selected = aid;
+  if (rec && !matches(rec)) filter = 0;
+  if (tool==="mask" || (rec && negative(rec)) || aid!=null) tool = "select";
+  if (aid!=null) showHuman = true;
+  if (regions().length) tool = "mask";
+  $("inspector").scrollTop = 0;
+  $("left").classList.remove("open");
+  $("inspector").classList.remove("open");
+  if (rec) canvas.focus({preventScroll:true});
+  cursor();
+  resetView();
+  loadImage();
+  render(true);
+}
+function loadImage() {
+  const serial = ++loadId;
+  picture = null;
+  paint();
+  if (!rec) return empty("清单中没有图片。请先入库图片，再重新启动工作台。");
+  empty("加载图片中…");
+  const img = new Image();
+  img.onload = () => {
+    if (serial !== loadId) return;
+    if (img.naturalWidth !== rec.width || img.naturalHeight !== rec.height) return empty("图片尺寸与清单不符，请检查图片。");
+    picture = img;
+    empty("");
+    renderInspector();
+    updateTools();
+    paint();
+  };
+  img.onerror = () => {
+    if (serial === loadId) empty("图片加载失败，请检查文件与会话。",loadImage);
+  };
+  img.src = "/images/" + encodeURIComponent(rec.file_name) + "?token=" + encodeURIComponent(token) + "&v=" + encodeURIComponent(rec.sha256);
+}
+async function start() {
+  try {
+    state = await api("/api/state");
+    for (const model of models()) visibleModels.add(model.slot);
+    if (closed) return;
+    $("manifest").textContent = $("manifest").title = state.manifest_name;
+    activate(state.records.length ? 0 : -1);
+  } catch (error) {
+    empty(error.message,token ? start : null);
+  }
+}
+
+function center([x,y,u,v]) { return [(x+u)/2,(y+v)/2]; }
+function contains([x,y,u,v],[cx,cy],ratio=1) {
+  return Math.abs(2*cx-x-u) <= (u-x)*ratio+1e-12 && Math.abs(2*cy-y-v) <= (v-y)*ratio+1e-12;
+}
+function distance(box,a) {
+  const [cx,cy] = center(box), [x,y] = center(a.bbox_xyxy);
+  return Math.hypot((cx-x)*rec.width,(cy-y)*rec.height);
+}
+function candidates(box,category) {
+  const ratio = category==="head" ? state.annotation_integrity.eye_in_head_expansion_ratio : 1;
+  return anns().filter(a => a.category===category && contains(a.bbox_xyxy,center(box),ratio))
+    .sort((a,b) => distance(box,a)-distance(box,b));
+}
+function liveLint(boxes=anns()) {
+  const saved = recordLint(rec);
+  // Recheck rejected boxes before allowing re-approval. Global lint skips their geometry.
+  if (!dirty && !drag?.box && reviewOf(rec)!=="rejected") return saved;
+  const errors = [], warnings = [];
+  const policy = state.annotation_integrity;
+  const error = (a,message) => errors.push({ann_id:a.ann_id,message});
+  for (const a of boxes) {
+    const [x,y,u,v] = a.bbox_xyxy;
+    if (Math.min(u-x,v-y)+1e-15 < policy.min_box_side_norm || (u-x)*(v-y)+1e-15 < policy.min_box_area_norm)
+      error(a,"标注框过小，请放大检查。");
+    if (a.category==="body" && neckCrop(a,boxes)) {
+      warnings.push({code:"BODY_EXCLUDES_HEAD",ann_id:a.ann_id,message:"全身主体 Body 建议从头顶完整包住兽头。"});
+    }
+    if (a.category === "head") {
+      const eyes = boxes.filter(e => e.category==="eye" && e.parent_ann_id===a.ann_id);
+      if (eyes.length > policy.max_eyes_per_head) error(a,`同一兽头下有 ${eyes.length} 只眼，最多标 ${policy.max_eyes_per_head} 只。`);
+      if (Math.min(x,y,1-u,1-v)<.02 && !a.truncated) warnings.push({ann_id:a.ann_id,message:"贴边兽头，请检查残头标记。"});
+    }
+    if (a.category === "eye") {
+      const head = boxes.find(h => h.category==="head" && h.ann_id===a.parent_ann_id);
+      if (!head) error(a,"兽眼缺少父头，请选中兽眼按 Tab 指定。");
+      else if (!contains(head.bbox_xyxy,center(a.bbox_xyxy),policy.eye_in_head_expansion_ratio))
+        error(a,`眼心超出父头 ${policy.eye_in_head_expansion_ratio} 倍范围。`);
+      else if (head.instance_id!==a.instance_id) error(a,"兽眼与父头的角色编号不一致。");
+    }
+  }
+  return {errors,warnings};
+}
+function renderMetrics() {
+  const s = state.summary;
+  const pct = n => Math.round(n*100/(s.total||1))+"%";
+  const metrics = [
+    ["已标",`${s.labeled_positive+s.hard_negative}/${s.total}`],
+    ["正",`${pct(s.positive)} / 负 ${pct(s.hard_negative)}`],
+    ["待审",s.draft_auto_count ?? 0,"warning"],["已通过",s.approved_count ?? 0,"ok"],
+    ["已退回",s.rejected_count ?? 0],["错误",s.error_records,"error"]
+  ];
+  $("metrics").replaceChildren(...metrics.map(([key,value,cls]) => {
+    const el = node("div",key,"pill dim");
+    el.append(node("b",value,value && cls || ""));
+    return el;
+  }));
+  $("mobileStats").textContent = state.manifest_name+" · "+metrics.map(([key,value]) => key+" "+value).join("　");
+  $("metrics").firstChild.title = "已标正样本与困难负样本之和 / 图片总数";
+}
+// 筛选结果不变时只更新当前行，连续画框不重建整批队列。
+const queueRows = new Map();
+let renderedFilter = -1, activeRow;
+function queueRow(r,i) {
+  const row = button(null,() => go(i),"row");
+  const lint = r===rec && dirty ? liveLint() : recordLint(r);
+  const status = lint.errors.length ? "error" : !negative(r) && !r.annotations.length ? "unlabeled" :
+    lint.warnings.length ? "warning" : "ok";
+  const review = reviewOf(r), orientation = ({portrait:"竖",landscape:"横",square:"方"})[r.orientation];
+  row.title = `${r.image_id} · ${orientation} · 体检${statusNames[status]} · ${reviews[review]}`;
+  const compact = r.image_id.length>14 ? r.image_id.slice(0,5)+"…"+r.image_id.slice(-7) : r.image_id;
+  row.append(node("small",i+1),node("span",compact,"ellipsis name"),review==="unreviewed" ? node("small",orientation) : node("span",reviews[review],"badge "+review),
+    node("span",negative(r)?"负":"正",negative(r)?"type neg":"type"),
+    node("i",null,"dot "+(status==="unlabeled"?"dim":status)));
+  queueRows.set(i,row);
+  return row;
+}
+function renderQueue(reveal) {
+  const included = !!rec && matches(rec);
+  if (renderedFilter!==filter || included!==queueRows.has(index)) {
+    renderedFilter = filter;
+    queueRows.clear();
+    $("filters").replaceChildren(...filters.map((label,i) => button(label,() => {
+      const first = state.records.findIndex(r => matches(r,i));
+      if (first>=0 && !matches(rec,i)) {
+        return exclusive(() => {
+          filter = i;
+          activate(first);
+        });
+      }
+      filter = i;
+      renderQueue(true);
+      updateTools();
+    },null,i===filter)));
+    const list = document.createDocumentFragment();
+    state.records.forEach((r,i) => {
+      if (matches(r)) list.append(queueRow(r,i));
+    });
+    $("count").textContent = `${queueRows.size} / ${state.records.length}`;
+    if (!queueRows.size) list.append(node("p","当前筛选下没有图片","dim"));
+    $("queue").replaceChildren(list);
+  } else if (included) {
+    queueRows.get(index).replaceWith(queueRow(rec,index));
+  }
+  activeRow?.removeAttribute("aria-current");
+  activeRow = queueRows.get(index);
+  activeRow?.setAttribute("aria-current","true");
+  if (reveal) activeRow?.scrollIntoView({block:"nearest"});
+}
+function selectBox(id) {
+  showHuman = true;
+  selected = id;
+  setTool("select");
+}
+function issue(row,cls,global=false) {
+  const message = typeof row==="string" ? row : row.message || row.code || "请检查标注";
+  const id = row.ann_id;
+  const i = global ? state.records.findIndex(r => r.image_id===row.image_id) : index;
+  const label = (global && row.image_id ? `${row.image_id} · ` : "") + (id!=null ? `#${id} ` : "") + message;
+  const style = "notice "+cls;
+  if (i<0 || (!global && id==null)) return node("p",label,style);
+  return button(label,() => {
+    if (global) {
+      modal.close();
+      go(i,id ?? null);
+    } else selectBox(id);
+  },style);
+}
+function renderInspector() {
+  const panel = $("inspector");
+  if (!rec) return panel.replaceChildren();
+  const list = document.createDocumentFragment();
+  function block(title,extra) {
+    const el = node("section",null,"block");
+    const heading = node("h3",title);
+    el.append(extra ? line(heading,extra) : heading);
+    list.append(el);
+    return el;
+  }
+  const status = reviewOf(rec);
+  const bar = block("审核模式",node("span",reviews[status],"badge "+status));
+  bar.classList.toggle("review",true);
+  const buttons = node("div");
+  const approve = keyed("Enter","✓ 通过并下一张",() => review("approved"),"primary");
+  const reject = keyed("X","✕ 退回废片",() => review("rejected"),"outline reject");
+  reject.title = "退回并跳至下一张，打包时自动排除本图";
+  approve.disabled = reject.disabled = !picture;
+  buttons.append(approve,reject);
+  bar.append(buttons);
+  const privacy = block("路人隐私打码（有路人时才需开启）");
+  const mask = keyed("M",tool==="mask"?"关闭路人打码":"开启路人打码",() => setTool("mask"),"outline",tool==="mask");
+  mask.title = "退出打码工具会清空本图未应用的打码框";
+  const tier = l2(rec) ? "L2 公开场景" : rec.consent_tier==="L1_dual_consent" ? "L1 双授权" : "授权未知";
+  privacy.append(line(mask,rec.privacy_scrubbed ? node("span","已打码脱敏 ✓","badge approved") : node("small",tier)));
+  privacy.title = tier+" · 场次 "+rec.shoot_id;
+  const lint = liveLint();
+  const issues = block("实时体检",node("small",`${lint.errors.length} 错误 · ${lint.warnings.length} 告警`));
+  if (failure) issues.append(button("未保存 · "+failure.message+" · 重试",() => exclusive(() => {}),"notice error"));
+  lint.errors.forEach(r => issues.append(issue(r,"error")));
+  lint.warnings.forEach(r => issues.append(issue(r,"warning")));
+  hints().forEach(r => issues.append(issue(r,"hint")));
+  for (const model of models()) {
+    if (!visibleModels.has(model.slot) || model.slot===state.qc_hint_slot) continue;
+    for (const box of modelBoxes(model)) {
+      if (box.message) issues.append(issue(model.name+" · "+box.message,"hint"));
+    }
+  }
+  if (issues.children.length===1) issues.append(node("p",!negative(rec) && !anns().length ? "未标注 · 按 Q、W、E 画框或按 N 分类" : "✓ 暂无告警", "small dim"));
+  const sample = block("样本类型");
+  const split = node("div",null,"split");
+  split.append(button("正样本（兽装）",() => {
+    if (!negative(rec)) return;
+    remember();
+    rec.sample_type = "positive";
+    rec.neg_category = null;
+    changed();
+  },null,!negative(rec)),keyed("N","困难负样本（零标框）",chooseNegative,null,negative(rec)));
+  sample.append(split);
+  if (negative(rec)) {
+    const cat = state.taxonomy.neg_categories.find(c => c.id===rec.neg_category);
+    sample.append(line(node("span",cat?.label || "未分类","pill hint"),keyed("N","切换 10 类卡片",chooseNegative,"outline")));
+  }
+  const a = current();
+  if (a) {
+    const props = block(`${names[a.category]} #${a.ann_id}`,node("small",`角色 #${a.instance_id}`));
+    if (a.category==="eye") {
+      props.append(line(node("small",a.parent_ann_id ? `所属兽头 #${a.parent_ann_id}（角色 #${a.instance_id}）`:"未关联兽头"),
+        keyed("Tab","切父头",cycleParent,"outline")));
+    }
+    const grid = node("div",null,"flags");
+    for (const [key,[flag,label]] of Object.entries(flags)) {
+      const btn = keyed(key.toUpperCase(),label,() => toggleFlag(flag),null,!!a[flag]);
+      grid.append(btn);
+    }
+    props.append(grid);
+  }
+  const tree = block(`本图标注 · ${anns().length} 框`,button("整理父子归属",organize,"outline"));
+  const sorted = [...anns()].sort((a,b) => a.instance_id-b.instance_id ||
+    Object.keys(names).indexOf(a.category)-Object.keys(names).indexOf(b.category) || a.ann_id-b.ann_id);
+  let group;
+  for (const ann of sorted) {
+    if (group!==ann.instance_id) {
+      group = ann.instance_id;
+      tree.append(node("div",`角色 #${group}`,"group"));
+    }
+    const row = node("div",null,"flex tree");
+    row.style.paddingLeft = {body:0,head:14,eye:28}[ann.category]+"px";
+    const pick = button(`${names[ann.category]} #${ann.ann_id}`,() => selectBox(ann.ann_id),"grow",selected===ann.ann_id);
+    const dot = node("i",null,"swatch");
+    dot.style.color = colors[ann.category];
+    pick.prepend(dot);
+    if (ann.category==="eye") pick.append(node("small",ann.parent_ann_id ? "→ #"+ann.parent_ann_id : "未关联"));
+    const remove = button(null,() => removeBox(ann.ann_id),"dim");
+    remove.title = "删除框 #"+ann.ann_id;
+    remove.append(icon("M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"));
+    row.append(pick,remove);
+    tree.append(row);
+  }
+  for (const [field,label] of [["style_tags","风格"],["scene_tags","场景"]]) {
+    const chips = node("div",null,"chips");
+    const chosen = rec[field] || [];
+    for (const item of state.taxonomy[field]) {
+      const id = item.id || item;
+      const on = chosen.includes(id);
+      chips.append(button(tags[id] || item.label || id,() => {
+        if (on && field==="scene_tags" && chosen.length===1) return toast("请至少保留一个场景标签");
+        rec[field] = on ? chosen.filter(t => t!==id) : [...chosen,id];
+        changed();
+      },null,on));
+    }
+    block(label+"标签").append(chips);
+  }
+  panel.replaceChildren(list);
+}
+function render(reveal=false) {
+  renderMetrics();
+  renderQueue(reveal);
+  renderInspector();
+  updateTools();
+  updateSaveStatus();
+  paint();
+}
+
+// 画布坐标始终使用 CSS 像素，提交坐标只相对原图。缩放 100% 表示适合窗口。
+function view() {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight;
+  const scale = Math.min(cw/rec.width,ch/rec.height)*zoom;
+  const w = rec.width*scale, h = rec.height*scale;
+  return {x:(cw-w)/2+pan[0],y:(ch-h)/2+pan[1],w,h};
+}
+function screen([x,y],v) { return [v.x+x*v.w,v.y+y*v.h]; }
+function normalized([x,y],v) { return [(x-v.x)/v.w,(y-v.y)/v.h]; }
+function resetView() {
+  zoom = 1;
+  pan = [0,0];
+  $("zoom").textContent = "100%";
+  paint();
+}
+function paint() {
+  if (!frame) frame = requestAnimationFrame(draw);
+}
+function draw(time) {
+  frame = null;
+  const dpr = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  const w = Math.round(width*dpr), h = Math.round(height*dpr);
+  if (canvas.width!==w || canvas.height!==h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,width,height);
+  if (!picture || !width || !height) return;
+  const v = view();
+  ctx.drawImage(picture,v.x,v.y,v.w,v.h);
+  const boxes = showHuman ? anns().map(a => drag?.id===a.ann_id && drag.box ? {...a,bbox_xyxy:drag.box} : a) : [];
+  const errors = new Set(showHuman ? liveLint(boxes).errors.map(e => e.ann_id).filter(id => id!=null) : []);
+  const occupied = [], modelLabels = [];
+  // 模型虚线与同坐标的人工实线错开，模型标签最后绘制，避开已有标签。
+  for (const model of models()) {
+    if (!visibleModels.has(model.slot)) continue;
+    ctx.save();
+    ctx.strokeStyle = model.color;
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([6,4]);
+    ctx.lineDashOffset = model.slot*3;
+    for (const a of modelBoxes(model)) {
+      if (!a.bbox_xyxy) continue;
+      const [x,y] = screen(a.bbox_xyxy,v), [u,b] = screen(a.bbox_xyxy.slice(2),v);
+      if (u<0 || b<0 || x>width || y>height) continue;
+      const overlap = boxes.some(h => h.bbox_xyxy.every((n,i) => Math.abs(n-a.bbox_xyxy[i])<1e-6));
+      const offset = overlap ? 3 : 0;
+      ctx.strokeRect(x-offset,y-offset,u-x+2*offset,b-y+2*offset);
+      const score = Number.isFinite(a.score) ? " "+Math.round(100*a.score)+"%" : "";
+      const label = a.category==="hint" ? String(a.message || "提示").slice(0,14) : names[a.category];
+      modelLabels.push({x,y,b,color:model.color,label:`${model.name} ${label}${score}`});
+    }
+    ctx.restore();
+  }
+  const heads = new Map(boxes.filter(a => a.category==="head").map(a => [a.ann_id,a]));
+  for (const eye of boxes) {
+    if (eye.category!=="eye") continue;
+    const head = heads.get(eye.parent_ann_id);
+    if (!head) continue;
+    const focus = head.ann_id===selected || eye.ann_id===selected;
+    ctx.save();
+    ctx.strokeStyle = focus ? "#fff6bc" : "#ffe7a3c9";
+    ctx.lineWidth = focus ? 2.5 : 1.5;
+    ctx.shadowColor = "#000";
+    ctx.shadowBlur = 3;
+    ctx.setLineDash([5,4]);
+    ctx.beginPath();
+    ctx.moveTo(...screen(center(eye.bbox_xyxy),v));
+    ctx.lineTo(...screen(center(head.bbox_xyxy),v));
+    ctx.stroke();
+    ctx.restore();
+  }
+  function outline(box,color,label,active=false,bad=false,dash=false) {
+    const [x,y] = screen(box,v), [u,b] = screen(box.slice(2),v);
+    if (u<0 || b<0 || x>width || y>height) return;
+    ctx.save();
+    if (dash) ctx.setLineDash([6,4]);
+    ctx.lineWidth = active ? 3 : 2;
+    ctx.strokeStyle = bad ? "#ef4444" : color;
+    if (bad) {
+      ctx.shadowColor = "#ef4444";
+      ctx.shadowBlur = 6+4*Math.sin(time/170);
+      ctx.lineWidth += 1+Math.sin(time/170);
+    } else {
+      ctx.shadowColor = "#000b";
+      ctx.shadowBlur = 3;
+    }
+    if (color===colors.mask || active) {
+      ctx.fillStyle = color===colors.mask ? "#ec489947" : color+"15";
+      ctx.fillRect(x,y,u-x,b-y);
+    }
+    ctx.strokeRect(x,y,u-x,b-y);
+    ctx.restore();
+    if (label) {
+      ctx.font = '600 11px "Microsoft YaHei UI",sans-serif';
+      const length = Math.ceil(ctx.measureText(label).width)+12;
+      const top = y>=21 ? y-20 : Math.max(0,y+2);
+      const left = clamp(x,0,Math.max(0,width-length));
+      occupied.push([left,top,left+length,top+18]);
+      ctx.fillStyle = bad ? "#ef4444" : color;
+      ctx.fillRect(left,top,length,18);
+      ctx.fillStyle = bad || color===colors.hint ? "#fff" : "#0b141c";
+      ctx.fillText(label,left+6,top+13);
+    }
+    if (active && tool==="select") {
+      for (const cx of [x,u]) for (const cy of [y,b]) {
+        ctx.fillStyle = "#111318";
+        ctx.fillRect(cx-5,cy-5,10,10);
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(cx-3,cy-3,6,6);
+      }
+    }
+  }
+  for (const hint of qcModel() ? [] : hints()) {
+    if (Array.isArray(hint.bbox_xyxy) && hint.bbox_xyxy.length===4)
+      outline(hint.bbox_xyxy,colors.hint,"提示 · "+String(hint.message || "请复核").slice(0,14),false,false,true);
+  }
+  boxes.sort((a,b) => Number(a.ann_id===selected)-Number(b.ann_id===selected));
+  for (const a of boxes) {
+    outline(a.bbox_xyxy,colors[a.category],`${names[a.category]} ${a.ann_id}`,a.ann_id===selected,errors.has(a.ann_id));
+  }
+  regions().forEach((box,i) => outline(box,colors.mask,"待打码 "+(i+1),false,false,true));
+  if (drag?.kind==="draw" && drag.box) outline(drag.box,colors[tool],null,false,false,true);
+  ctx.save();
+  ctx.font = '600 11px "Microsoft YaHei UI",sans-serif';
+  for (const {x,y,b,color,label} of modelLabels) {
+    const w = Math.min(width,ctx.measureText(label).width+14);
+    const left = clamp(x,0,width-w);
+    const pos = [y-22,b+4,y+4,y-43,b+25,y+25,y-64,b+46].find(t =>
+      t>=0 && t+18<=height && !occupied.some(([l,top,r,bottom]) =>
+        left<r+2 && left+w+2>l && t<bottom+2 && t+20>top));
+    if (pos==null) continue;
+    occupied.push([left,pos,left+w,pos+18]);
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(left,pos,w,18,6);
+    ctx.fillStyle = "#0f121bee";
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillText(label,left+7,pos+13,Math.max(1,w-14));
+  }
+  ctx.restore();
+  if (errors.size && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) paint();
+}
+function nextId(field) {
+  return anns().reduce((n,a) => Math.max(n,a[field]),0)+1;
+}
+function snap(a) {
+  const b = a.bbox_xyxy;
+  if (a.category!=="head" || (b[0]>=.02 && b[1]>=.02 && b[2]<=.98 && b[3]<=.98)) return;
+  if (b[0]<.02) b[0]=0;
+  if (b[1]<.02) b[1]=0;
+  if (b[2]>.98) b[2]=1;
+  if (b[3]>.98) b[3]=1;
+  if (!a.truncated) toast("已贴边自动标记为残头");
+  a.truncated = true;
+}
+function attach(a,parent) {
+  a.parent_ann_id = parent.ann_id;
+  a.instance_id = parent.instance_id;
+  if (a.category==="head") {
+    for (const eye of anns()) {
+      if (eye.category==="eye" && eye.parent_ann_id===a.ann_id) eye.instance_id = a.instance_id;
+    }
+  }
+}
+function available(parent,child) {
+  if (parent.category==="body") {
+    return !anns().some(h => h!==child && h.category==="head" &&
+      (h.parent_ann_id===parent.ann_id || h.instance_id===parent.instance_id));
+  }
+  const count = anns().filter(e => e!==child && e.category==="eye" && e.parent_ann_id===parent.ann_id).length;
+  return count<state.annotation_integrity.max_eyes_per_head;
+}
+// 先定唯一最近的父框，再按距离分配名额。最近框已满时不把孤框塞给旁边的角色。
+function adoptOrphans(target=null,beforeFirst=null) {
+  const counts = {head:0,eye:0};
+  for (const [childType,parentType] of [["head","body"],["eye","head"]]) {
+    const pairs = [];
+    for (const child of anns()) {
+      if (child.category!==childType || child.parent_ann_id!=null) continue;
+      const box = child.bbox_xyxy;
+      const [parent,second] = candidates(box,parentType);
+      if (!parent || (target && target!==parent && target!==child)) continue;
+      const d = distance(box,parent);
+      if (second && Math.abs(distance(box,second)-d)<1e-6) continue;
+      pairs.push({child,parent,d});
+    }
+    for (const {child,parent} of pairs.sort((a,b) => a.d-b.d)) {
+      if (!available(parent,child)) continue;
+      if (!counts.head && !counts.eye) beforeFirst?.();
+      attach(child,parent);
+      counts[childType]++;
+    }
+  }
+  return counts;
+}
+function organize() {
+  const {head,eye} = adoptOrphans(null,remember);
+  if (!head && !eye) return toast("没有可明确归属的孤框");
+  changed();
+  toast(`已整理 ${head} 个兽头、${eye} 只兽眼`);
+}
+function neckCrop(body,boxes=anns()) {
+  const [x,y,u] = body.bbox_xyxy;
+  return boxes.some(head => {
+    if (head.category!=="head") return false;
+    const [l,t,r,b] = head.bbox_xyxy;
+    const overlap = Math.min(u,r)-Math.max(x,l);
+    return y>t+.30*(b-t) && (head.instance_id===body.instance_id || overlap>=.5*Math.min(u-x,r-l));
+  });
+}
+function finishBox(a) {
+  snap(a);
+  if (a.category==="eye") {
+    const heads = candidates(a.bbox_xyxy,"head");
+    const parent = heads[0];
+    if (parent && available(parent,a)) {
+      attach(a,parent);
+      if (heads.length>1) toast("多头重叠，按 Tab 可切换兽眼归属");
+    } else {
+      a.parent_ann_id = null;
+      toast(parent ? "最近的兽头已满，请检查兽眼或按 Tab 切换父头" : "补画兽头后将自动归属这只兽眼");
+    }
+  } else {
+    const {eye,head} = adoptOrphans(a);
+    if (a.category==="body" && neckCrop(a)) toast("提示：全身主体 Body 建议从头顶完整包住兽头","warning");
+    else if (eye) toast(`已自动归属 ${eye} 只兽眼到当前兽头`);
+    else if (head) toast("已将兽头与所属兽眼归入全身主体");
+  }
+  changed();
+}
+function newBox(category,box,id,instance=id) {
+  return {ann_id:id,instance_id:instance,parent_ann_id:null,category,bbox_xyxy:box,
+    truncated:false,occluded:false,blurry:false,small:false};
+}
+function addBox(category,box) {
+  if (negative(rec)) return toast("请先切回正样本，再画标注框");
+  remember();
+  const a = newBox(category,box,nextId("ann_id"),nextId("instance_id"));
+  anns().push(a);
+  selected = a.ann_id;
+  finishBox(a);
+}
+function cycleParent() {
+  const a = current();
+  if (a?.category!=="eye") return toast("请先选择一个兽眼框");
+  const heads = candidates(a.bbox_xyxy,"head");
+  if (!heads.length) return toast(`眼心不在任何兽头的 ${state.annotation_integrity.eye_in_head_expansion_ratio} 倍范围内，请检查框的位置`);
+  const start = heads.findIndex(h => h.ann_id===a.parent_ann_id)+1;
+  const next = [...heads.slice(start),...heads.slice(0,start)].find(h => available(h,a));
+  if (!next) return toast("范围内的兽头都已达到兽眼上限");
+  if (next.ann_id===a.parent_ann_id && next.instance_id===a.instance_id) return toast("只有一个符合范围的兽头");
+  remember();
+  attach(a,next);
+  changed();
+  toast(`兽眼 #${a.ann_id} 已关联兽头 #${next.ann_id}`);
+}
+function toggleFlag(flag) {
+  const a = current();
+  if (!a) return toast("请先选择标注框");
+  remember();
+  a[flag] = !a[flag];
+  changed();
+}
+function removeBox(id) {
+  if (id==null) return;
+  remember();
+  rec.annotations = anns().filter(a => a.ann_id!==id);
+  for (const a of anns()) if (a.parent_ann_id===id) a.parent_ann_id = null;
+  if (id===selected) selected = null;
+  changed();
+}
+function localPoint(e) {
+  const r = canvas.getBoundingClientRect();
+  return [e.clientX-r.left,e.clientY-r.top];
+}
+function rect([x,y],[u,b]) {
+  return [Math.min(x,u),Math.min(y,b),Math.max(x,u),Math.max(y,b)].map(n => clamp(n));
+}
+function handle(point,v) {
+  if (!showHuman) return;
+  const a = current();
+  if (!a) return;
+  const b = a.bbox_xyxy;
+  for (const i of [0,2]) for (const j of [1,3]) {
+    const [x,y] = screen([b[i],b[j]],v);
+    if (Math.hypot(point[0]-x,point[1]-y)<=8)
+      return {anchor:[b[2-i],b[4-j]],cursor:i+1===j ? "nwse-resize" : "nesw-resize"};
+  }
+}
+function hit(point) {
+  if (!showHuman) return;
+  const area = ({bbox_xyxy:[x,y,u,b]}) => (u-x)*(b-y);
+  return anns().filter(a => contains(a.bbox_xyxy,point)).sort((a,b) => area(a)-area(b))[0];
+}
+function cursor(value) {
+  canvas.style.cursor = value || (space ? "grab" : tool==="select" ? "default" : "crosshair");
+}
+canvas.onwheel = e => {
+  e.preventDefault();
+  if (!picture || drag || busy) return;
+  const p = localPoint(e), pos = normalized(p,view());
+  const delta = e.deltaY*(e.deltaMode===1 ? 16 : e.deltaMode===2 ? canvas.clientHeight : 1);
+  zoom = clamp(zoom*Math.exp(-delta*.0015),.5,4);
+  const [x,y] = screen(pos,view());
+  pan = [pan[0]+p[0]-x,pan[1]+p[1]-y];
+  $("zoom").textContent = Math.round(zoom*100)+"%";
+  paint();
+};
+canvas.onpointerdown = e => {
+  if (busy || !picture || drag || e.button>1) return;
+  e.preventDefault();
+  canvas.focus({preventScroll:true});
+  const px = localPoint(e), v = view(), start = normalized(px,v);
+  if (e.button===1 || space) {
+    drag = {kind:"pan",origin:pan};
+    cursor("grabbing");
+  } else if (tool==="select") {
+    const corner = handle(px,v);
+    const a = corner ? current() : hit(start);
+    selected = a?.ann_id ?? null;
+    renderInspector();
+    updateTools();
+    paint();
+    if (!a) return;
+    drag = {kind:corner?"resize":"move",id:selected,initial:a.bbox_xyxy,anchor:corner?.anchor};
+  } else {
+    if (start.some(n => n<0 || n>1)) return;
+    drag = {kind:"draw"};
+  }
+  Object.assign(drag,{px,start,pointer:e.pointerId});
+  canvas.setPointerCapture(e.pointerId);
+};
+canvas.onpointermove = e => {
+  if (!picture) return;
+  const px = localPoint(e), v = view(), point = normalized(px,v);
+  if (!drag) {
+    if (tool==="select" && !space) cursor(handle(px,v)?.cursor || (hit(point) ? "move" : ""));
+    return;
+  }
+  if (e.pointerId!==drag.pointer) return;
+  if (drag.kind==="pan") {
+    pan = drag.origin.map((n,i) => n+px[i]-drag.px[i]);
+  } else if (drag.kind==="move") {
+    const [x,y,u,b] = drag.initial;
+    const dx = clamp(point[0]-drag.start[0],-x,1-u), dy = clamp(point[1]-drag.start[1],-y,1-b);
+    drag.box = [x+dx,y+dy,u+dx,b+dy];
+  } else {
+    drag.box = rect(drag.anchor || drag.start,point);
+  }
+  paint();
+};
+function cancelDrag() {
+  const pointer = drag?.pointer;
+  drag = null;
+  if (pointer!=null && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+  cursor();
+  paint();
+}
+canvas.onlostpointercapture = canvas.onpointercancel = e => {
+  if (drag?.pointer===e.pointerId) cancelDrag();
+};
+canvas.onpointerup = e => {
+  if (drag?.pointer!==e.pointerId) return;
+  canvas.onpointermove(e);
+  const {kind,id,box,initial} = drag;
+  cancelDrag();
+  if (!box || box[2]<=box[0] || box[3]<=box[1]) return;
+  if (kind==="draw") {
+    if (tool==="mask") {
+      if (regions().length>=64) return toast("每次最多 64 个区域，请先应用打码");
+      pending.set(rec.image_id,[...regions(),box]);
+      updateTools();
+    } else addBox(tool,box);
+  } else if (box.some((n,i) => n!==initial[i])) {
+    const a = anns().find(a => a.ann_id===id);
+    if (!a) return;
+    remember();
+    a.bbox_xyxy = box;
+    finishBox(a);
+  }
+};
+new ResizeObserver(paint).observe(canvas);
+
+function toggleModel(slot) {
+  if (slot===undefined) {
+    if (visibleModels.size) visibleModels.clear();
+    else for (const model of models()) visibleModels.add(model.slot);
+  } else if (visibleModels.has(slot)) visibleModels.delete(slot);
+  else if (models().some(m => m.slot===slot)) visibleModels.add(slot);
+  renderLayers();
+  renderInspector();
+  paint();
+}
+function toggleHuman() {
+  showHuman = !showHuman;
+  if (!showHuman) {
+    selected = null;
+    if (names[tool]) tool = "select";
+    cursor();
+  }
+  renderInspector();
+  updateTools();
+  paint();
+}
+function renderLayers() {
+  const bar = $("layers");
+  bar.replaceChildren();
+  function layer(key,label,color,active,action) {
+    const el = keyed(key,null,action,null,active);
+    el.style.setProperty("--layer",color);
+    el.append(node("i",null,"dot"),node("span",label,"ellipsis"));
+    el.title = label+" ("+key+")";
+    return el;
+  }
+  bar.append(layer("1","人工标注","var(--accent)",showHuman,toggleHuman));
+  if (models().length) {
+    const all = layer("·","全部模型显隐","#cca9ff",visibleModels.size>0,() => toggleModel());
+    all.title = "· / ~ 全部模型显隐";
+    bar.append(all);
+  }
+  for (const model of models()) {
+    const group = node("div",null,"model");
+    const active = visibleModels.has(model.slot);
+    group.append(layer(model.key,model.name,model.color,active,() => toggleModel(model.slot)));
+    if (modelBoxes(model).some(a => Object.hasOwn(names,a.category))) {
+      const adopt = button(anns().length?"采纳并替换":"采纳模型框",() => adoptModel(model),"adopt");
+      adopt.title = "采纳模型框 · "+model.name+"，替换本图标注，可按 Ctrl+Z 撤销";
+      adopt.disabled = !picture;
+      group.append(adopt);
+    }
+    bar.append(group);
+  }
+  if (!qcModel() && state.qc_hints?.[rec?.image_id]?.length) {
+    bar.append(button("辅助提示",() => {
+      showHints = !showHints;
+      renderLayers();
+      renderInspector();
+      paint();
+    },null,showHints));
+  }
+  if (!models().length) bar.append(node("small","未加载对照模型标注（启动时传 --model-labels 名称=路径 可按 2–9 切换对比）"));
+}
+function adoptModel(model) {
+  if (!picture) return;
+  if (negative(rec)) return toast("请先切回正样本，再采纳模型框");
+  const boxes = modelBoxes(model).filter(a => a.category!=="hint");
+  if (!boxes.length) return;
+  if (!boxes.every(({category,bbox_xyxy:b}) => Object.hasOwn(names,category) &&
+    Array.isArray(b) && b.length===4 && b.every(n => Number.isFinite(n) && n>=0 && n<=1) &&
+    b[0]<b[2] && b[1]<b[3])) return toast("模型框数据无效，未替换标注","warning");
+  remember(true);
+  rec.review_status = "draft_auto";
+  rec.label_source = "auto_model";
+  rec.annotations = boxes.map((a,i) => newBox(a.category,[...a.bbox_xyxy],i+1));
+  adoptOrphans();
+  selected = null;
+  showHuman = true;
+  setTool("select");
+  changed();
+  toast(`已采纳 ${model.name} 的 ${boxes.length} 个框 · 待审核，Ctrl+Z 可撤销`);
+}
+function setTool(next) {
+  if (!rec) return;
+  if (tool==="mask") {
+    if (pending.delete(rec.image_id)) toast("已清空本图未应用的打码框");
+    if (next==="mask") next = "select";
+  }
+  if (negative(rec) && names[next]) {
+    toast("困难负样本不能画标注框，请先切回正样本");
+    next = "select";
+  }
+  if (names[next]) showHuman = true;
+  tool = next;
+  canvas.focus({preventScroll:true});
+  cursor();
+  updateTools();
+  renderInspector();
+  paint();
+}
+function updateTools() {
+  $("save").disabled = $("package").disabled = $("lint").disabled = !rec;
+  $("info").textContent = rec ? `${index+1} / ${state.records.length}　${rec.image_id}　${rec.width} × ${rec.height}` : "";
+  $("info").title = $("info").textContent;
+  $("prev").disabled = adjacent(-1)<0;
+  $("next").disabled = adjacent(1)<0;
+  renderLayers();
+  $("maskBar").hidden = !rec || tool!=="mask";
+  $("regions").textContent = `待打码 ${regions().length} 框`;
+  $("apply").disabled = !picture || !regions().length;
+  $("clear").disabled = !regions().length;
+  $("revert").disabled = !rec || !state.blur_undo_available[rec.image_id];
+  for (const [id,btn] of controls) {
+    if (["select","body","head","eye","mask"].includes(id)) btn.setAttribute("aria-pressed",String(id===tool));
+    btn.disabled = !rec || (id==="delete" && !current()) || (id==="parent" && current()?.category!=="eye") ||
+      (id==="undo" && !historyForImage().length) || (id==="negative" && !picture);
+  }
+}
+function changeBlur(undoBlur) {
+  if (!rec || (!undoBlur && (!picture || !regions().length))) return;
+  exclusive(async () => {
+    const image_id = rec.image_id;
+    const data = undoBlur ? await api("/api/image/undo_blur",{image_id}) :
+      await api("/api/image/blur",{image_id,mode:$("mode").value,strength:Number($("strength").value),regions:regions()});
+    if (!undoBlur) pending.delete(image_id);
+    rec.sha256 = data.sha256;
+    rec.privacy_scrubbed = data.privacy_scrubbed;
+    state.blur_undo_available[image_id] = data.blur_undo_available;
+    state.record_lint[image_id] = data.lint;
+    state.summary = data.summary;
+    loadImage();
+    render();
+    toast(undoBlur ? "已恢复上次打码前的图片与复核状态" : "已应用打码，请检查效果");
+  });
+}
+function chooseNegative() {
+  if (!rec || !picture) return;
+  const content = dialog("困难负样本 · 选择类别",true);
+  content.append(node("p","点击或按数字键选类，将清空本图标注框、保存并跳到下一张。按 Esc 取消。","warning"));
+  const grid = node("div",null,"grid");
+  for (const c of state.taxonomy.neg_categories) {
+    const card = button(null,() => classify(c),"outline",rec.neg_category===c.id);
+    card.append(node("kbd",c.key),node("b",c.label),node("small",c.desc));
+    grid.append(card);
+  }
+  content.append(grid);
+}
+function classify(c) {
+  const next = adjacent(1);
+  modal.close();
+  remember();
+  selected = null;
+  rec.annotations = [];
+  rec.sample_type = "hard_negative";
+  rec.neg_category = c.id;
+  setTool("select");
+  changed();
+  exclusive(() => {
+    if (next>=0) activate(next);
+    toast(`已保存 · ${c.label}`+(next<0 ? "，已到队列末尾" : ""));
+  });
+}
+function report(data) {
+  const errors = data.errors || [], warnings = data.warnings || [];
+  const draft = data.error_code==="DRAFT_AUTO_UNREVIEWED" || errors.some(e => e.code==="DRAFT_AUTO_UNREVIEWED");
+  const title = data.package_name ? "打包成功" : draft ? "请先审核自动标注" : data.total_records!=null ? "全局体检结果" : data.error_code==="LINT_FAILED" ? "打包未通过" : "操作未完成";
+  const content = dialog(title);
+  if (data.excluded_rejected_count>0) content.append(node("p",`已排除 ${data.excluded_rejected_count} 张退回图片。`,"dim"));
+  if (draft && !errors.some(e => e.code==="DRAFT_AUTO_UNREVIEWED")) {
+    for (const r of state.records.filter(r => reviewOf(r)==="draft_auto")) {
+      content.append(issue({image_id:r.image_id,message:"点击跳转审核"},"warning",true));
+    }
+  }
+  if (data.message) content.append(node("p",data.message,data.ok?"ok":"error"));
+  if (data.package_name) {
+    if (warnings.some(r => r.code==="L2_UNSCRUBBED")) {
+      $("title").textContent = "已生成本地检查包";
+      content.append(node("p","含未复核的 L2 图片，请勿提交或分享。","warning"));
+    }
+    content.append(node("h3",data.package_name,"ok"),node("p",`共 ${data.record_count} 张 · 已保存在清单所在目录，未上传。`),
+      node("small","本地路径"),node("code",data.package_path),node("small","SHA-256"),node("code",data.package_sha256));
+  } else {
+    content.append(node("p",`共 ${data.total_records ?? state.summary.total} 张 · ${errors.length} 错误 · ${warnings.length} 告警`,errors.length?"error":"ok"));
+  }
+  if (errors.length || warnings.length) content.append(node("small","点击图片条目跳转检查。"));
+  errors.forEach(r => content.append(issue(r,r.code==="DRAFT_AUTO_UNREVIEWED"?"warning":"error",true)));
+  warnings.forEach(r => content.append(issue(r,"warning",true)));
+}
+function pendingNotice() {
+  if (!pending.size) return false;
+  const content = dialog("还有待打码区域");
+  content.append(node("p","待打码框仅保存在本次会话。请逐图应用或清空后继续。","warning"));
+  for (const [id,regions] of pending) {
+    content.append(button(`${id} · ${regions.length} 个区域`,() => {
+      modal.close();
+      go(state.records.findIndex(r => r.image_id===id));
+    },"notice hint"));
+  }
+  return true;
+}
+function help() {
+  const content = dialog("快捷键速查");
+  const grid = node("div",null,"help");
+  const rows = [
+    ["· / ~","全部模型显隐（数字 1 左侧的键），保留人工标注的显示状态"],
+    ["1","人工标注显隐，包括当前编辑框与归属连线"],
+    ["2–9","逐个切换模型对照层。采纳时替换本图标注，可撤销"],
+    ["V","选择框，拖动内部移动，拖动四角调整大小"],
+    ["Q / W / E","绘制全身主体（含头）、兽头、兽眼。任意顺序均可，主体从头顶开始画"],
+    ["M","开启或关闭路人打码。点击应用后写入脱敏副本，切换工具清空未应用区域"],
+    ["N","打开难负例弹窗，按卡片上的数字选类，保存并跳下一张"],
+    ["Tab","切换所选兽眼的父头"],["T / O / B / S","边缘残头、遮挡、真实微糊、远景小目标"],
+    ["Del / Backspace","删除选中框"],["Ctrl+Z","撤销本图标注操作，最多 30 步。打码单独撤销"],
+    ["Ctrl+S","立即保存本图"],["A / ←　D / →","上一张 / 下一张，切图自动保存"],
+    ["Enter","通过并跳到下一张"],["X","退回废片并跳到下一张，打包时自动排除"],
+    ["滚轮","以指针为中心缩放 50% 至 400%"],["空格 + 拖动 / 中键","平移画布"],
+    ["R","复位视图至适合窗口"],["Esc","关闭弹窗、取消绘制或退出打码并清空待打码框"],["?","打开快捷键帮助"]
+  ];
+  for (const [key,text] of rows) grid.append(node("kbd",key),node("span",text));
+  content.append(grid);
+}
+const actions = {negative:chooseNegative,parent:cycleParent,delete:() => removeBox(selected),undo,reset:resetView};
+for (const [id,label,key,path] of tools) {
+  const el = button(label,actions[id] || (() => setTool(id)));
+  el.title = `${label} (${key})`;
+  if (path) el.prepend(icon(path));
+  el.prepend(node("kbd",key));
+  if (colors[id]) el.style.setProperty("--tool",colors[id]);
+  controls.set(id,el);
+  $("dock").append(el);
+}
+const zoomLabel = node("small","100%","pill");
+zoomLabel.id = "zoom";
+$("dock").append(zoomLabel);
+function bind(id,action) {
+  onClick($(id),action);
+}
+bind("prev",() => go(adjacent(-1)));
+bind("next",() => go(adjacent(1)));
+bind("save",() => exclusive(() => toast("已保存")));
+bind("closeMask",() => setTool("select"));
+bind("apply",() => changeBlur(false));
+bind("revert",() => changeBlur(true));
+bind("clear",() => {
+  pending.delete(rec.image_id);
+  updateTools();
+  paint();
+});
+$("strength").oninput = () => { $("level").textContent = $("strength").value; };
+bind("help",help);
+bind("close",() => modal.close());
+bind("lint",() => rec && exclusive(async () => report(await api("/api/lint",{strict_l2_scrubbed:false}))));
+function makePackage() {
+  if (!rec || pendingNotice()) return;
+  exclusive(async () => report(await api("/api/package",{output_name:null})));
+}
+bind("package",() => makePackage());
+bind("exit",() => {
+  if (pendingNotice()) return;
+  dialog("确认安全退出？").append(node("p","将保存标注并关闭本地服务。退出后无法撤销已应用的打码。"),
+    button("取消",() => modal.close(),"outline"),button("保存并退出",() => exclusive(shutdown),"primary"));
+});
+async function shutdown() {
+  await api("/api/shutdown",{});
+  closed = true;
+  ++loadId;
+  picture = null;
+  const message = node("div","工作台已安全退出，可以关闭此页面。","ok");
+  message.style.cssText = "grid-row:1/-1;align-self:center;text-align:center";
+  document.body.replaceChildren(message);
+}
+for (const [id,target,other] of [["showLeft","left","inspector"],["showRight","inspector","left"]]) {
+  bind(id,() => {
+    $(other).classList.remove("open");
+    $(target).classList.toggle("open");
+  });
+}
+window.addEventListener("keydown",e => {
+  if (e.isComposing || closed) return;
+  const key = e.key.toLowerCase();
+  const command = e.ctrlKey || e.metaKey;
+  if (command && key==="s") e.preventDefault();
+  if (busy) {
+    if (command && key==="z") e.preventDefault();
+    return;
+  }
+  if (modal.open) {
+    if (key==="escape") { e.preventDefault(); modal.close(); return; }
+    if (modal.classList.contains("cards") && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const c = state.taxonomy.neg_categories.find(item => String(item.key)===key);
+      if (c) { e.preventDefault(); classify(c); }
+    }
+    return;
+  }
+  if (key==="escape") {
+    if (e.repeat) return;
+    if (drag) {
+      cancelDrag();
+      if (tool!=="mask") return;
+    }
+    $("left").classList.remove("open");
+    $("inspector").classList.remove("open");
+    selected = null;
+    setTool("select");
+    return;
+  }
+  if (e.altKey || !state) return;
+  const input = e.target.isContentEditable || e.target.matches?.("input,select,textarea");
+  const maskControl = tool==="mask" && (e.target===$("mode") || e.target===$("strength"));
+  const switchTool = !command && ["m","v","q","w","e"].includes(key);
+  if (input && !(maskControl && switchTool) && !(command && key==="s")) return;
+  if (drag) {
+    if (switchTool && !e.repeat && tool==="mask") cancelDrag();
+    else return;
+  }
+  if (command) {
+    if (!rec || e.shiftKey) return;
+    if (key==="s" || key==="z") {
+      e.preventDefault();
+      if (key==="z") undo();
+      else exclusive(() => toast("已保存"));
+    }
+    return;
+  }
+  if (key==="?") return help();
+  if (!rec) return;
+  if (e.target.closest?.("button") && (key===" " || key==="enter")) return;
+  const allModels = e.code === "Backquote" || e.key === "`" || e.key === "~" || e.key === "·";
+  const model = models().find(m => m.key===key);
+  if (allModels || key==="1" || model) {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (allModels) toggleModel();
+    else if (key==="1") toggleHuman();
+    else toggleModel(model.slot);
+    return;
+  }
+  if (key==="tab") {
+    if (e.shiftKey || current()?.category!=="eye") return;
+    e.preventDefault();
+    if (!e.repeat) cycleParent();
+    return;
+  }
+  if (key===" ") {
+    e.preventDefault();
+    space = true;
+    cursor();
+    return;
+  }
+  if (e.repeat) return;
+  const shortcut = tools.find(t => t[2].toLowerCase()===key);
+  if (shortcut) {
+    e.preventDefault();
+    if (actions[shortcut[0]]) actions[shortcut[0]]();
+    else setTool(shortcut[0]);
+  } else if (key==="delete" || key==="backspace") { e.preventDefault(); removeBox(selected); }
+  else if (key==="enter" || key==="x") {
+    e.preventDefault();
+    review(key==="enter" ? "approved" : "rejected");
+  }
+  else if (flags[key]) toggleFlag(flags[key][0]);
+  else if (["a","d","arrowleft","arrowright"].includes(key)) {
+    e.preventDefault();
+    go(adjacent(key==="arrowleft" || key==="a" ? -1 : 1));
+  }
+});
+window.addEventListener("keyup",e => {
+  if (e.key===" ") { space = false; cursor(); }
+});
+window.addEventListener("blur",() => {
+  space = false;
+  if (drag) cancelDrag();
+  cursor();
+});
+window.addEventListener("beforeunload",e => {
+  if (!closed && (dirty || busy || pending.size || drag)) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
+start();
+</script>
+</body>
+</html>

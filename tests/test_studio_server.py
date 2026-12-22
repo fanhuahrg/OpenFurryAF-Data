@@ -1,0 +1,960 @@
+"""Offline studio contract tests using only generated images and ephemeral loopback ports."""
+
+import hashlib
+import http.client
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+import numpy as np
+from PIL import Image
+
+from openfurryaf_data.cli import main
+from openfurryaf_data.contracts import (
+    ALLOWED_CATEGORIES, ALLOWED_NEG_CATEGORIES, ALLOWED_SCENE_TAGS, ALLOWED_STYLE_TAGS,
+    read_jsonl, write_jsonl_atomic,
+)
+from openfurryaf_data.errors import PathSafetyError, SchemaValidationError
+from openfurryaf_data.linter import lint_manifest
+from openfurryaf_data.studio_server import StudioServer
+
+ROOT = Path(__file__).resolve().parents[1]
+ASSET = ROOT / "src" / "openfurryaf_data" / "assets" / "studio_ui.html"
+HEAD = {"ann_id": 1, "category": "head", "instance_id": 1, "bbox_xyxy": [.1, .1, .9, .9]}
+IMG = "img_0001"
+BLUR = {"image_id": IMG, "mode": "mosaic", "strength": 18, "regions": [[.25, .25, .75, .75]]}
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def fixture(root, index, suffix, size):
+    name = f"img_{index:04d}"
+    path = root / "images" / (name + suffix)
+    w, h = size
+    pixels = np.random.default_rng(index).integers(0, 256, (h, w, 3), dtype=np.uint8)
+    Image.fromarray(pixels).save(path)
+    return {
+        "schema_version": "0.1", "image_id": name, "file_name": path.name,
+        "sha256": digest(path.read_bytes()), "width": w, "height": h,
+        "orientation": "portrait" if w < h else "landscape",
+        "shoot_id": "shoot_demo01", "consent_tier": "L1_dual_consent",
+        "sample_type": "positive", "scene_tags": ["outdoor_natural"], "annotations": [HEAD],
+        "privacy_scrubbed": False,
+    }
+
+
+def request(port, path, body=None, headers=(), method=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+    try:
+        conn.putrequest(method or ("GET" if body is None else "POST"), path, skip_host=True)
+        if not any(k.lower() == "host" for k, _ in headers):
+            conn.putheader("Host", f"127.0.0.1:{port}")
+        for name, value in headers:
+            conn.putheader(name, value)
+        if body is not None:
+            if not isinstance(body, bytes):
+                body = json.dumps(body).encode()
+            conn.putheader("Content-Length", str(len(body)))
+            if not any(k.lower() == "content-type" for k, _ in headers):
+                conn.putheader("Content-Type", "application/json")
+        conn.endheaders(body)
+        response = conn.getresponse()
+        return response.status, response.headers, response.read()
+    finally:
+        conn.close()
+
+
+class StudioTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=ROOT, prefix="ofaf-studio-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.manifest = self.root / "raw_manifest.jsonl"
+        self.images = self.root / "images"
+        self.images.mkdir()
+        self.png = self.images / "img_0001.png"
+        self.rows = [fixture(self.root, 1, ".png", (96, 128)), fixture(self.root, 2, ".jpg", (128, 96))]
+        self.rows[1].update(sample_type="hard_negative", neg_category="real_dog", annotations=[])
+        write_jsonl_atomic(self.manifest, self.rows)
+        hints = self.root / "qc.jsonl"
+        self.hint = {"image_id": IMG, "hint_type": "missing_head", "message": "复核头框",
+                     "bbox_xyxy": [.1, .2, .3, .4], "score": .8}
+        write_jsonl_atomic(hints, [self.hint])
+        self.server = StudioServer(self.manifest, qc_hints=hints)
+        self.port = self.server.server_port
+        self.auth = [("X-OFAF-Token", self.server.token)]
+        self.thread = threading.Thread(target=self.serve)
+        self.thread.start()
+        self.addCleanup(self.stop)
+
+    def serve(self):
+        with self.server:
+            self.server.serve_forever(poll_interval=.02)
+
+    def stop(self):
+        if self.thread.is_alive():
+            self.server.shutdown()
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
+
+    def api(self, path, body=None, status=200, headers=None, **kwargs):
+        code, meta, raw = request(self.port, path, body, self.auth if headers is None else headers, **kwargs)
+        self.assertEqual(code, status, raw[:600])
+        self.assertEqual(meta["Content-Type"], "application/json; charset=utf-8")
+        self.assertEqual(meta["Cache-Control"], "no-store")
+        return json.loads(raw)
+
+    def test_loopback_and_bootstrap(self):
+        for host in ("0.0.0.0", "::1", "localhost"):
+            with self.assertRaises(PathSafetyError):
+                StudioServer(self.manifest, host=host)
+        self.assertEqual(self.server.server_address, ("127.0.0.1", self.port))
+        with StudioServer(self.manifest) as other:
+            self.assertNotEqual(other.token, self.server.token)
+        page = "/?token=" + self.server.token
+        status, meta, html = request(self.port, page)
+        self.assertEqual(status, 200)
+        self.assertEqual(meta["Content-Type"], "text/html; charset=utf-8")
+        self.assertEqual(meta["Cache-Control"], "no-store")
+        self.assertEqual(meta["Content-Security-Policy"],
+                         "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+                         "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
+        self.assertEqual(html, ASSET.read_bytes())
+        self.assertGreater(len(html), 5000)
+        self.assertIn(b"OpenFurryAF", html)
+        self.assertNotRegex(html, rb"(?i)https?://|innerHTML|\beval\s*\(")
+        self.assertNotIn(self.server.token.encode(), html)
+        scripts = re.findall(rb"<script>(.*?)</script>", html, re.S)
+        self.assertTrue(scripts)
+        if node := shutil.which("node"):
+            for script in scripts:
+                run = subprocess.run([node, "--check"], input=script, capture_output=True, timeout=10)
+                self.assertEqual(run.returncode, 0, run.stderr.decode("utf-8", "replace"))
+        for row, mime, headers, query in [(self.rows[0], "image/png", [], page[1:] + "&v=" + self.rows[0]["sha256"]),
+                                          (self.rows[1], "image/jpeg", self.auth, "")]:
+            path = row["file_name"]
+            status, meta, raw = request(self.port, "/images/" + path + query, headers=headers)
+            self.assertEqual(status, 200)
+            self.assertEqual(meta["Cache-Control"], "no-store")
+            self.assertEqual(meta["Content-Type"], mime)
+            self.assertEqual(raw, (self.images / path).read_bytes())
+
+    def test_all_ui_routes_have_live_handlers(self):
+        routes = set(re.findall(r"/api/[a-zA-Z0-9_./-]+", ASSET.read_text(encoding="utf-8")))
+        calls = {
+            "/api/state": None,
+            "/api/record/save": {"image_id": IMG, "annotations": [HEAD]},
+            "/api/image/blur": BLUR,
+            "/api/image/undo_blur": {"image_id": IMG},
+            "/api/lint": {"strict_l2_scrubbed": False},
+            "/api/package": {"output_name": None, "strict_l2_scrubbed": False},
+            "/api/shutdown": {},
+        }
+        self.assertEqual(routes, calls.keys())
+        for route, payload in calls.items():
+            with self.subTest(route=route):
+                self.api(route, {} if payload is None else None, 404)
+                self.assertTrue(self.api(route, payload)["ok"])
+
+    def test_empty_queue_and_uneditable_input(self):
+        write_jsonl_atomic(self.manifest, [])
+        state = self.api("/api/state")
+        self.assertEqual(state["records"], [])
+        self.assertEqual(state["summary"]["portrait_share"], 0)
+        self.assertEqual(self.api("/api/package", {}, 422)["errors"][0]["code"], "EMPTY_MANIFEST")
+        self.assertFalse(list(self.root.glob("*.tar")))
+        for annotations in (None, [HEAD, HEAD], [dict(HEAD, ann_id=2**53)]):
+            write_jsonl_atomic(self.manifest, [dict(self.rows[0], annotations=annotations)])
+            self.assertEqual(self.api("/api/state", status=400)["error_code"], "SCHEMA_INVALID")
+        with patch("openfurryaf_data.studio_server._UI", self.root / "missing.html"):
+            self.api("/?token=" + self.server.token, status=404)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is optional")
+    def run_ui(self, actions, url=None):
+        """Run the actual inline script with minimal DOM stand-ins and real HTTP requests."""
+        node = shutil.which("node")
+        if subprocess.check_output([node, "-p", "typeof fetch"], timeout=10).strip() != b"function":
+            self.skipTest("Node lacks built-in fetch")
+        script, = re.findall(r"<script>(.*?)</script>", ASSET.read_text(encoding="utf-8"), re.S)
+        dom = r"""
+const check = require("node:assert/strict"), location = new URL(process.env.STUDIO_URL);
+const listeners = {}, elements = new Map(), nativeFetch = global.fetch;
+const window = {location, matchMedia:()=>({matches:true}), addEventListener(k,f){listeners[k]=f;},
+  history:{replaceState(a,b,path){check.equal(path,"/"); location.search="";}}};
+const fetch = (path,opts) => nativeFetch(new URL(path,location),opts).catch(error=>{
+  console.error("Loopback fetch failed",error.cause?.code,error.cause?.message);
+  throw error;
+});
+class Element {
+  constructor(tag){this.tag=tag; this.style={setProperty(){}}; this.children=[];}
+  append(...items){this.children.push(...items);}
+  replaceChildren(...items){this.children=items;}
+  get firstChild(){return this.children[0];}
+  getContext(){return new Proxy({measureText:()=>({width:30})},{get:(obj,k)=>obj[k]??(()=>{})});}
+  setPointerCapture(id){this.pointer=id;}
+  hasPointerCapture(id){return this.pointer===id;}
+  releasePointerCapture(){this.pointer=null;}
+  getBoundingClientRect(){return {left:0,top:0};}
+  prepend(...items){this.children.unshift(...items);}
+  setAttribute(){} removeAttribute(){} scrollIntoView(){} replaceWith(){} focus(){}
+  matches(s){return s.split(",").includes(this.tag);}
+  closest(s){return this.matches(s);}
+  showModal(){this.open=true;} close(){this.open=false;}
+  classList={toggle(k,v){this[k]=v;},contains(k){return this[k];},remove(k){delete this[k];}};
+}
+const document = {body:new Element("body"), createElement:t=>new Element(t),
+  createElementNS:(ns,t)=>new Element(t), querySelector:()=>new Element("svg"),
+  createDocumentFragment:()=>new Element(), getElementById(id){
+    if(!elements.has(id)) elements.set(id,new Element(({mode:"select",strength:"input"})[id]));
+    return elements.get(id);
+  }};
+const requestAnimationFrame=()=>1, ResizeObserver=class{observe(){}};
+class Image {
+  set src(path){this.path=path; this.load();}
+  async load(){
+    const url=new URL(this.path,location);
+    check.equal(url.searchParams.get("token"),token);
+    const response=await fetch(this.path);
+    check.equal(response.status,200);
+    const hash=require("node:crypto").createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex");
+    check.equal(url.searchParams.get("v"),hash);
+    this.naturalWidth=rec.width; this.naturalHeight=rec.height; this.onload();
+  }
+}
+"""
+        helpers = r"""
+function key(key,target=canvas,ctrlKey=false,repeat=false,code=""){
+  let prevented=false;
+  listeners.keydown({key,code,target,ctrlKey,repeat,preventDefault(){prevented=true;}});
+  return prevented;
+}
+async function ready(condition){
+  for(let i=0;i<500;i++){
+    if(!busy && condition()) return;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  throw new Error("UI did not settle: "+$("title").textContent+" / "+$("empty").firstChild?.textContent);
+}
+function dragBox([x,y,u,b]){
+  const event=(x,y)=>{
+    const [clientX,clientY]=screen([x,y],view());
+    return {button:0,pointerId:1,clientX,clientY,preventDefault(){}};
+  };
+  canvas.onpointerdown(event(x,y));
+  canvas.onpointermove(event(u,b));
+  canvas.onpointerup(event(u,b));
+  draw(0);
+}
+function checkFamily(boxes){
+  check.deepEqual(boxes.map(a=>a.ann_id),[1,2,3,4]);
+  check.deepEqual(boxes.map(a=>a.category),["eye","eye","head","body"]);
+  check.deepEqual(boxes.map(a=>a.parent_ann_id),[3,3,4,null]);
+  check.equal(new Set(boxes.map(a=>a.instance_id)).size,1);
+}
+(async()=>{
+  canvas.clientWidth=900; canvas.clientHeight=800;
+  await ready(()=>picture);
+  check.equal(location.search,"");
+"""
+        finish = r"""
+  clearTimeout(toastTimer);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        result = subprocess.run([node, "-"], input=(dom + script + helpers + actions + finish).encode(),
+                                capture_output=True, env=dict(os.environ, STUDIO_URL=url or self.server.url), timeout=25)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+
+    def test_ui_interactions_against_loopback(self):
+        self.rows[0].update(consent_tier="L2_public_scrubbed", review_status="draft_auto")
+        write_jsonl_atomic(self.manifest, self.rows)
+        self.run_ui(r"""
+  const first=rec.image_id, original=rec.sha256;
+  check.ok(visibleModels.has(1)); check.ok(key("2")); check.ok(!visibleModels.has(1));
+  key("2"); check.ok(visibleModels.has(1)); check.equal(anns().length,1);
+  key("w"); addBox(tool,[.15,.15,.85,.85]);
+  key("e"); addBox(tool,[.4,.4,.6,.6]);
+  const parent=current().parent_ann_id;
+  check.ok(key("Tab")); check.notEqual(current().parent_ann_id,parent);
+  check.ok(key("Tab",canvas,false,true)); check.notEqual(current().parent_ann_id,parent);
+  check.equal(key("Enter",new Element("button")),false);
+  for(const tag of ["input","select","textarea"]){
+    for(const k of ["Tab","Delete","1","2","3","v","m","n","·"," "]) check.equal(key(k,new Element(tag)),false);
+  }
+  check.equal(tool,"eye"); check.equal(anns().length,3);
+  key("v"); selected=current().parent_ann_id; key("Delete");
+  check.equal(anns().at(-1).parent_ann_id,null); check.ok(liveLint().errors.length);
+  check.ok(key("s",canvas,true)); await ready(()=>!dirty);
+  check.equal(liveLint().errors[0].code,"INVALID_PARENT");
+  key("z",canvas,true); await flush(); check.equal(liveLint().errors.length,0);
+  key("m"); $("mode").value="mosaic"; $("strength").value="20";
+  pending.set(first,[[.2,.2,.65,.8]]); $("apply").onclick();
+  await ready(()=>picture && rec.sha256!==original); check.ok(rec.privacy_scrubbed);
+  $("revert").onclick(); await ready(()=>picture && rec.sha256===original); check.ok(!rec.privacy_scrubbed);
+  $("package").onclick(); await ready(()=>modal.open); check.match($("title").textContent,/审核/);
+  modal.close(); key("n"); check.ok(modal.open); key("0"); await ready(()=>picture && index===1);
+  const saved=(await api("/api/state")).records[0];
+  check.deepEqual(saved.annotations,[]); check.equal(saved.sample_type,"hard_negative");
+  check.equal(saved.neg_category,state.taxonomy.neg_categories[9].id);
+  state.records=[]; activate(-1);
+  check.match($("empty").firstChild.textContent,/没有图片/); check.ok($("package").disabled);
+  $("exit").onclick(); check.ok(modal.open); check.ok(!closed);
+  $("content").children.at(-1).onclick(); await ready(()=>closed);
+""")
+
+    def test_ui_modal_shortcut_isolation(self):
+        self.run_ui(r"""
+  key("?");
+  const shortcuts=$("content").firstChild.children.filter(el=>el.tag==="kbd").map(el=>el.textContent);
+  check.deepEqual(shortcuts.slice(0,3),["· / ~","1","2–9"]);
+  check.ok(!shortcuts.includes("H") && !shortcuts.includes("0"));
+  key("Escape");
+  const chosen=[];
+  classify=c=>chosen.push(c.id);
+  key("N"); check.ok(modal.open);
+  check.equal(key("·"),false);
+  for(const k of "1234567890") check.ok(key(k));
+  check.deepEqual(chosen,state.taxonomy.neg_categories.map(c=>c.id));
+  check.deepEqual([...visibleModels],[1]); check.equal(showHuman,true);
+""")
+
+    def test_ui_rejected_orphan_cannot_be_approved(self):
+        self.rows[0].update(review_status="rejected", annotations=[dict(HEAD, category="eye")])
+        write_jsonl_atomic(self.manifest, self.rows)
+        self.api("/api/record/save", {"image_id": IMG, "review_status": "approved"}, 400)
+        self.run_ui(r"""
+  key("Enter"); await ready(()=>true);
+  check.equal(index,0);
+  check.equal((await api("/api/state")).records[0].review_status,"rejected");
+  check.match($("toast").textContent,/暂不能通过/);
+""")
+
+    def test_ui_eye_first_mask_and_l2_package(self):
+        self.rows[0].update(annotations=[], consent_tier="L2_public_scrubbed")
+        write_jsonl_atomic(self.manifest, self.rows)
+        self.run_ui(r"""
+  for(const [id,,shortcut] of tools){
+    check.equal(controls.get(id).firstChild.tag,"kbd");
+    check.equal(controls.get(id).firstChild.textContent,shortcut);
+  }
+  canvas.onwheel({clientX:400,clientY:300,deltaY:-200,preventDefault(){}});
+  check.ok(zoom>1); key("R"); check.equal(zoom,1);
+  for(const exit of ["click","M","Escape","close","V","Q","W","E"]){
+    if(exit==="click") controls.get("mask").onclick({detail:1});
+    else key("M");
+    check.equal(tool,"mask"); check.equal($("maskBar").hidden,false);
+    dragBox([.2,.2,.4,.4]); check.equal(regions().length,1);
+    for(const input of [$("strength"),$("mode")]){
+      for(const k of ["·","1","2","X","Enter"]) check.equal(key(k,input),false);
+    }
+    check.ok(visibleModels.has(1) && showHuman);
+    if(exit==="click") controls.get("mask").onclick({detail:1});
+    else if(exit==="close") $("closeMask").onclick({detail:1});
+    else key(exit,$("strength"));
+    check.equal(tool,({Q:"body",W:"head",E:"eye"})[exit]||"select");
+    check.ok($("maskBar").hidden); check.equal(pending.size,0);
+  }
+  key("E"); dragBox([.32,.2,.4,.27]); dragBox([.6,.2,.68,.27]);
+  await flush(); check.equal(liveLint().errors.length,2);
+  key("W"); dragBox([.23,.1,.77,.45]);
+  key("Q"); dragBox([.1,.05,.9,.95]);
+  await flush(); checkFamily(anns()); check.deepEqual(liveLint().errors,[]);
+  const saved=await api("/api/state");
+  checkFamily(saved.records[0].annotations);
+  check.equal(saved.records[0].privacy_scrubbed,false);
+  check.deepEqual(saved.record_lint[rec.image_id].errors,[]);
+  check.deepEqual((await api("/api/lint",{})).errors,[]);
+  key("z",canvas,true); key("Q"); dragBox([.15,.48,.85,.95]);
+  check.equal(liveLint().warnings[0].code,"BODY_EXCLUDES_HEAD");
+  await flush();
+  const receipt=await api("/api/package",{});
+  check.equal(receipt.record_count,2);
+  check.equal(receipt.warnings[0].code,"BODY_EXCLUDES_HEAD");
+  check.deepEqual(liveLint().errors,[]);
+""")
+
+    def test_ui_overlay_adoption_undo_and_review(self):
+        self.rows[0].update(review_status="approved")
+        self.rows[1].update(review_status="draft_auto")
+        self.rows.append(fixture(self.root, 3, ".png", (96, 128)))
+        write_jsonl_atomic(self.manifest, self.rows)
+        model = self.root / "model.jsonl"
+        boxes = [{"category": category, "bbox_xyxy": box, "score": .88} for category, box in (
+            ("eye", [.32, .2, .4, .27]), ("eye", [.6, .2, .68, .27]),
+            ("head", [.23, .1, .77, .45]), ("body", [.1, .05, .9, .95]),
+        )]
+        write_jsonl_atomic(model, [{"image_id": IMG, "annotations": boxes}])
+        self.run_cli_ui(self.manifest, r"""
+  const original=structuredClone(rec.annotations);
+  check.deepEqual(models().map(m=>[m.slot,m.key,m.name]),[[1,"2","模型A"],[2,"3","模型B"],[3,"4","质检提示"]]);
+  check.equal(new Set(models().map(m=>m.color)).size,3);
+  check.equal(modelBoxes(models()[1])[0].score,.88);
+  check.equal(hints()[0].message,"复核头框");
+  draw(0);
+  const layers=()=>$("layers").children;
+  check.deepEqual(layers().map(el=>(el.tag==="button" ? el : el.firstChild).firstChild.textContent),["1","·","2","3","4"]);
+  check.equal(layers()[0].children.at(-1).textContent,"人工标注");
+  check.equal(layers()[1].title,"· / ~ 全部模型显隐");
+  check.equal(key("0"),false); check.equal(key("H"),false);
+  check.equal(showHuman,true); check.deepEqual([...visibleModels],[1,2,3]);
+  key("1"); check.equal(showHuman,false); check.deepEqual([...visibleModels],[1,2,3]);
+  key("2"); check.deepEqual([...visibleModels],[2,3]);
+  key("3"); check.deepEqual([...visibleModels],[3]);
+  key("·"); check.equal(visibleModels.size,0); check.deepEqual(hints(),[]);
+  key("·",canvas,false,true); check.equal(visibleModels.size,0);
+  key("Process",canvas,false,false,"Backquote"); check.deepEqual([...visibleModels],[1,2,3]);
+  key("~"); check.equal(visibleModels.size,0);
+  key("`"); check.deepEqual([...visibleModels],[1,2,3]); check.equal(showHuman,false);
+  layers()[0].onclick(); check.equal(showHuman,true);
+  layers()[1].onclick(); check.equal(visibleModels.size,0); layers()[1].onclick();
+  key("N"); check.ok(modal.open); key("1");
+  await ready(()=>index===1 && picture);
+  check.deepEqual([...visibleModels],[1,2,3]);
+  key("a"); await ready(()=>index===0 && picture);
+  key("z",canvas,true); await flush(); check.deepEqual(anns(),original);
+  const adopt=()=>{
+    const btn=layers().filter(el=>el.className==="model")[1].children[1];
+    check.equal(btn.className,"adopt"); check.ok(!btn.disabled); btn.onclick({detail:1});
+  };
+  adopt(); check.equal(reviewOf(rec),"draft_auto");
+  await flush(); checkFamily(anns()); check.deepEqual(liveLint().errors,[]);
+  const saved=(await api("/api/state")).records[0];
+  check.equal(saved.review_status,"draft_auto"); check.equal(saved.label_source,"auto_model"); checkFamily(saved.annotations);
+  check.deepEqual(saved.annotations.map(a=>a.bbox_xyxy),modelBoxes(models()[1]).map(a=>a.bbox_xyxy));
+  key("z",canvas,true); await flush();
+  const restored=(await api("/api/state")).records[0];
+  check.deepEqual(restored.annotations,original); check.equal(restored.review_status,"approved");
+  check.equal(restored.label_source,"manual");
+  adopt(); key("Enter"); await ready(()=>index===1 && picture);
+  key("X"); await ready(()=>index===2 && picture);
+  const reviewed=(await api("/api/state")).records;
+  checkFamily(reviewed[0].annotations); check.equal(reviewed[0].label_source,"auto_model");
+  check.equal(reviewed[0].review_status,"approved"); check.equal(reviewed[1].review_status,"rejected");
+  const receipt=await api("/api/package",{});
+  check.equal(receipt.record_count,2); check.equal(receipt.excluded_rejected_count,1);
+  await shutdown();
+""", "--model-labels", f"模型A={self.manifest}", "--model-labels", f"模型B={model}",
+                        "--qc-hints", self.root / "qc.jsonl")
+
+    def run_cli_ui(self, manifest, actions, *options):
+        cmd = [sys.executable, *(["-O"] if sys.flags.optimize else []), "-m", "openfurryaf_data",
+               "studio", "--manifest", manifest, "--no-open", "--json", *options]
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONDONTWRITEBYTECODE="1")
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as proc:
+            timer = threading.Timer(40, proc.kill)
+            timer.start()
+            try:
+                startup = json.loads(proc.stdout.readline())
+                self.assertTrue(startup["ok"], startup)
+                self.run_ui(actions, startup["url"])
+                self.assertEqual(proc.communicate(timeout=10), (b"", b""))
+                self.assertEqual(proc.returncode, 0)
+            finally:
+                timer.cancel()
+                if proc.poll() is None:
+                    proc.kill()
+
+    def test_ui_exif_prelabels_to_package(self):
+        raw, labels = self.root / "raw", self.root / "labels"
+        raw.mkdir()
+        labels.mkdir()
+        exif = Image.Exif()
+        exif[274] = 6
+        coco = {"images": [], "annotations": [], "categories": [{"id": 1, "name": "head"}]}
+        for i in (1, 2):
+            name = f"photo_{i}.jpg"
+            Image.new("RGB", (160, 96), (100*i, 10, 30)).save(raw / name, exif=exif)
+            (labels / f"photo_{i}.txt").write_bytes(b"1 .25 .5 .25 .5")
+            (labels / f"photo_{i}.json").write_text(json.dumps({
+                "imagePath": name, "imageWidth": 160, "imageHeight": 96,
+                "shapes": [{"label": "head", "shape_type": "rectangle", "points": [[20, 24], [60, 72]]}],
+            }), encoding="utf-8")
+            coco["images"].append({"id": i, "file_name": name, "width": 160, "height": 96})
+            coco["annotations"].append({"id": i, "image_id": i, "category_id": 1, "bbox": [20, 24, 40, 48]})
+        source = labels / "coco.json"
+        source.write_text(json.dumps(coco), encoding="utf-8")
+        for fmt in ("yolo", "coco", "xanylabeling"):
+            with self.subTest(fmt=fmt):
+                out = self.root / fmt
+                cmd = [sys.executable, *(["-O"] if sys.flags.optimize else []), "-m", "openfurryaf_data",
+                       "ingest", "--json", "--input", raw, "--out", out, "--shoot-id", "shoot_demo01",
+                       "--consent", "L2_public_scrubbed", "--scene", "convention_indoor",
+                       "--with-labels", source if fmt == "coco" else labels, "--label-format", fmt,
+                       "--labels-oriented-as", "raw"]
+                env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONDONTWRITEBYTECODE="1")
+                result = subprocess.run(cmd, capture_output=True, env=env, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                manifest = Path(json.loads(result.stdout)["manifest_path"])
+                self.assertTrue(lint_manifest(manifest, images_dir=out / "images")["ok"])
+                self.run_cli_ui(manifest, r"""
+  for(const r of state.records){
+    check.equal(r.review_status,"draft_auto");
+    check.deepEqual([r.width,r.height],[96,160]);
+    check.deepEqual(r.annotations[0].bbox_xyxy,[.25,.125,.75,.375]);
+  }
+  $("package").onclick(); await ready(()=>modal.open);
+  check.match($("title").textContent,/审核/); key("Escape");
+  key("Enter"); await ready(()=>index===1 && picture);
+  await check.rejects(api("/api/package",{}),err=>err.data.errors.length===1 &&
+    err.data.errors[0].code==="DRAFT_AUTO_UNREVIEWED" && err.data.errors[0].image_id===rec.image_id);
+  key("X"); await ready(()=>reviewOf(rec)==="rejected");
+  $("package").onclick(); await ready(()=>modal.open);
+  check.equal($("title").textContent,"打包成功");
+  await shutdown();
+""")
+                approved, rejected = read_jsonl(manifest)
+                self.assertEqual([approved["review_status"], rejected["review_status"]], ["approved", "rejected"])
+                package, = out.glob("*.tar")
+                with tarfile.open(package) as archive:
+                    self.assertEqual(json.loads(archive.extractfile("labeled_manifest.jsonl").read()), approved)
+                    self.assertNotIn("images/" + rejected["file_name"], archive.getnames())
+
+    def test_ui_qc_slot_and_text_only_hint(self):
+        text = self.root / "text.jsonl"
+        write_jsonl_atomic(text, [{"image_id": IMG, "hint_type": "missing_head", "message": "请检查"}])
+        self.run_cli_ui(self.manifest, r"""
+  check.equal(qcModel().slot,8);
+  for(let i=1;i<=8;i++){
+    key(String(i+1)); check.ok(!visibleModels.has(i));
+    check.equal(hints().length,i===8 ? 0 : 1);
+  }
+  key("2"); draw(0);
+  check.equal(modelBoxes(models()[0])[0].bbox_xyxy,null);
+  check.deepEqual(hints(),[]);
+  const notices=()=>$("inspector").firstChild.children.flatMap(el=>el.children)
+    .filter(el=>el.className==="notice hint").map(el=>el.textContent);
+  check.deepEqual(notices(),["质检提示 · 请检查"]);
+  key("9"); check.ok(notices().includes("复核头框"));
+  await shutdown();
+""", "--model-labels", f"质检提示={text}",
+                        *(arg for i in range(2, 8) for arg in ("--model-labels", f"模型{i}={self.manifest}")),
+                        "--qc-hints", self.root / "qc.jsonl")
+
+    def test_authentication_and_origin(self):
+        for path in ("/", "/images/img_0001.png", "/api/state", "/api/shutdown"):
+            for suffix, headers in [("", []), ("?token=wrong", [("X-OFAF-Token", "bad")])]:
+                with self.subTest(path=path, suffix=suffix):
+                    result = self.api(path + suffix, {} if path.endswith("shutdown") else None,
+                                      401, headers=headers)
+                    self.assertEqual(result["error_code"], "UNAUTHORIZED")
+                    self.assertFalse(result["ok"])
+        self.api("/api/state?token=" + self.server.token, status=401, headers=[])
+        self.api("/", status=401)
+        self.api("/api/state", status=401, headers=self.auth * 2)
+        local = f"localhost:{self.port}"
+        origin = f"http://{local}"
+        self.api("/api/state", headers=self.auth + [
+            ("Host", local), ("Origin", origin), ("Referer", origin + "/")])
+        for extra in [[("Host", "localhost:0")], [("Host", local)] * 2, [("Origin", origin)] * 2,
+                      [("Origin", "https://evil.example")], [("Origin", origin + "/")],
+                      [("Referer", "https://evil.example/")], [("Referer", origin + "@evil.example/")]]:
+            with self.subTest(extra=extra):
+                self.api("/api/state", status=403, headers=self.auth + extra)
+
+    def test_body_and_paths(self):
+        for raw in [b"[]", b"null", b"false", b"{", b'{"a":NaN}', b'{"a":[Infinity]}',
+                    b'{"a":1e400}', b'{"strict_l2_scrubbed":true,"strict_l2_scrubbed":false}',
+                    b'{"strict_l2_scrubbed":1}', b"\xff"]:
+            self.api("/api/lint", raw, 400)
+        self.api("/api/lint", status=400, headers=self.auth + [
+            ("Content-Length", str(2 * 1024 * 1024 + 1))], method="POST")
+        self.api("/api/lint", b"{}" + b" " * (2 * 1024 * 1024 - 2))
+        self.api("/api/lint", b"{}" + b" " * (2 * 1024 * 1024 - 1), 400)
+        self.api("/api/lint", {}, 400, headers=self.auth + [("Content-Length", "2")])
+        self.api("/api/lint", {}, 400, headers=self.auth + [("Content-Type", "text/plain")])
+        self.api("/api/lint", {}, headers=self.auth + [("Content-Type", "application/json; charset=utf-8")])
+        for name in ("..%2Fsecret.jpg", "%E7%8C%AB.png", "CON.jpg", "..%5Coutside.jpg", "data.txt"):
+            self.api("/images/" + name, status=400)
+        (self.images / "unlisted.jpg").write_bytes(b"not in manifest")
+        self.api("/images/unlisted.jpg", status=404)
+        self.api("/api/state", {}, 404)
+
+    def test_state_and_exact_lint(self):
+        self.rows[0].update(annotations=[], consent_tier="L2_public_scrubbed")
+        write_jsonl_atomic(self.manifest, self.rows)
+        state = self.api("/api/state")
+        self.assertEqual(state["records"], self.rows)
+        self.assertEqual(state["manifest_name"], self.manifest.name)
+        self.assertEqual(state["qc_hints"], {IMG: [self.hint]})
+        self.assertEqual(state["record_lint"][IMG]["status"], "unlabeled")
+        self.assertEqual(state["record_lint"][IMG]["warnings"], [])
+        self.assertEqual([c["key"] for c in state["taxonomy"]["categories"]], list("QWE"))
+        self.assertEqual(state["taxonomy"]["categories"][0]["label"], "全身主体（含头）")
+        self.assertFalse(any("toggle_key" in c for c in state["taxonomy"]["categories"]))
+        qc, = state["model_overlays"]
+        self.assertEqual(qc["by_image"][IMG][0]["category"], "hint")
+        self.assertEqual(qc["by_image"][IMG][0]["score"], .8)
+        self.assertFalse(state["blur_undo_available"][IMG])
+        self.assertEqual(state["summary"], {
+            "total": 2, "positive": 1, "hard_negative": 1, "labeled_positive": 0,
+            "unlabeled_positive": 1, "portrait_count": 1, "portrait_share": .5,
+            "error_records": 0, "warning_records": 0, "l2_unreviewed": 1,
+            "draft_auto_count": 0, "approved_count": 0, "rejected_count": 0,
+        })
+        for group, allowed in (("categories", ALLOWED_CATEGORIES), ("neg_categories", ALLOWED_NEG_CATEGORIES),
+                               ("scene_tags", ALLOWED_SCENE_TAGS), ("style_tags", ALLOWED_STYLE_TAGS)):
+            self.assertEqual({item["id"] for item in state["taxonomy"][group]}, allowed)
+        self.assertEqual([i["key"] for i in state["taxonomy"]["neg_categories"]], list("1234567890"))
+        for strict in (True, False):
+            report = self.api("/api/lint", {"strict_l2_scrubbed": strict})
+            self.assertEqual(report, lint_manifest(self.manifest, images_dir=self.images,
+                                                   strict_l2_scrubbed=strict))
+
+    def test_edit_whitelist_and_draft(self):
+        old = self.manifest.read_bytes()
+        for name in ("file_name", "sha256", "consent_tier", "width", "height", "schema_version", "shoot_id"):
+            self.api("/api/record/save", {"image_id": IMG, name: "changed", "annotations": []}, 400)
+        for edit in [{"sample_type": "unknown"}, {"scene_tags": []}, {"style_tags": ["unknown"]},
+                     {"neg_category": "unknown"}, {"privacy_scrubbed": 1}, {"annotations": {}}]:
+            self.api("/api/record/save", {"image_id": IMG, **edit}, 400)
+        for extra in [{"ann_id": True}, {"category": "nose"}, {"parent_ann_id": 0}, {"blurry": 1},
+                      {"bbox_xyxy": [0, 0, 1, float("nan")]}, {"unknown": 0}]:
+            self.api("/api/record/save", {"image_id": IMG, "annotations": [dict(HEAD, **extra)]}, 400)
+        self.assertEqual(old, self.manifest.read_bytes())
+        eyes = [dict(HEAD, category="eye", ann_id=i, parent_ann_id=1, bbox_xyxy=[.2, .2, .3, .3])
+                for i in range(2, 5)]
+        draft = {"image_id": IMG, "sample_type": "positive", "neg_category": None,
+                 "style_tags": ["kemono"], "scene_tags": ["convention_indoor"], "privacy_scrubbed": True,
+                 "annotations": [HEAD, *eyes, dict(eyes[0], ann_id=5, parent_ann_id=None)]}
+        result = self.api("/api/record/save", draft)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["record"], {**self.rows[0], **draft, "label_source": "manual"})
+        self.assertEqual(read_jsonl(self.manifest), [result["record"], self.rows[1]])
+        self.assertEqual(result["lint"]["status"], "error")
+        self.assertEqual({(e["code"], e["ann_id"]) for e in result["lint"]["errors"]},
+                         {("TOO_MANY_EYES", 1), ("INVALID_PARENT", 5)})
+        self.assertEqual(result["summary"]["error_records"], 1)
+        self.assertEqual(self.api("/api/package", {}, 422)["error_code"], "LINT_FAILED")
+        self.assertFalse(list(self.root.glob("*.tar")))
+
+    def test_redaction_and_exact_undo(self):
+        for row, mode in [(self.rows[0], "mosaic"), (self.rows[0], "blur"), (self.rows[1], "blur")]:
+            with self.subTest(mode=mode, name=row["file_name"]):
+                path = self.images / row["file_name"]
+                with Image.open(path) as image:
+                    fmt = image.format
+                    image.load()
+                    exif = Image.Exif()
+                    exif[270] = "synthetic"
+                    image.save(path, exif=exif)
+                original = path.read_bytes()
+                row["sha256"] = digest(original)
+                write_jsonl_atomic(self.manifest, self.rows)
+                with Image.open(path) as image:
+                    self.assertTrue(image.getexif())
+                    before = np.asarray(image)
+                key = row["image_id"]
+                result = self.api("/api/image/blur", dict(BLUR, image_id=key, mode=mode))
+                self.assertTrue(result["privacy_scrubbed"])
+                self.assertTrue(result["blur_undo_available"])
+                self.assertEqual(result["sha256"], digest(path.read_bytes()))
+                state = self.api("/api/state")
+                self.assertTrue(state["blur_undo_available"][key])
+                self.assertEqual(next(r for r in state["records"] if r["image_id"] == key)["sha256"],
+                                 result["sha256"])
+                with Image.open(path) as image:
+                    self.assertEqual(image.format, fmt)
+                    self.assertFalse(image.getexif())
+                    self.assertNotIn("exif", image.info)
+                    after = np.asarray(image)
+                h, w = before.shape[:2]
+                mask = np.zeros((h, w), dtype=bool)
+                mask[h//4:3*h//4, w//4:3*w//4] = True
+                self.assertTrue(np.any(after[mask] != before[mask]))
+                if fmt == "PNG":
+                    self.assertTrue(np.array_equal(after[~mask], before[~mask]))
+                undo = self.api("/api/image/undo_blur", {"image_id": key})
+                self.assertFalse(undo["blur_undo_available"])
+                self.assertFalse(undo["privacy_scrubbed"])
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(undo["sha256"], digest(original))
+                self.assertEqual(read_jsonl(self.manifest), self.rows)
+                self.api("/api/image/undo_blur", {"image_id": key}, 400)
+
+    def test_redaction_validation_and_rollback(self):
+        original = self.png.read_bytes()
+        for invalid in [{"mode": "other"}, {"strength": 3}, {"strength": 65}, {"strength": True},
+                        {"regions": []}, {"regions": [[0, 0, 1, 1]] * 65}, {"regions": [[0, 0, 2, 1]]},
+                        {"regions": [[.5, 0, .1, 1]]}, {"regions": [[0, 1, 1, 1]]}]:
+            self.api("/api/image/blur", dict(BLUR, **invalid), 400)
+        self.assertEqual(original, self.png.read_bytes())
+        self.api("/api/image/blur", BLUR)
+        first = self.png.read_bytes()
+        with patch("openfurryaf_data.studio_server.write_jsonl_atomic", side_effect=PermissionError):
+            self.api("/api/image/blur", dict(BLUR, mode="blur"), 500)
+            self.assertEqual(first, self.png.read_bytes())
+            self.api("/api/image/undo_blur", {"image_id": IMG}, 500)
+            self.assertEqual(first, self.png.read_bytes())
+        self.assertEqual(read_jsonl(self.manifest)[0]["sha256"], digest(first))
+        self.api("/api/image/undo_blur", {"image_id": IMG})
+        self.assertEqual(original, self.png.read_bytes())
+
+    def test_image_versions_and_stale_review(self):
+        stale = self.auth + [("If-Match", '"' + self.rows[0]["sha256"] + '"')]
+        for strength in (4, 64):
+            result = self.api("/api/image/blur", dict(BLUR, strength=strength), headers=stale)
+            self.assertNotEqual(result["sha256"], self.rows[0]["sha256"])
+            self.api("/api/record/save", {"image_id": IMG, "privacy_scrubbed": False}, 400, headers=stale)
+            self.api("/api/image/blur", BLUR, 400, headers=stale)
+            self.api("/api/image/undo_blur", {"image_id": IMG}, 400, headers=stale)
+            self.assertTrue(read_jsonl(self.manifest)[0]["privacy_scrubbed"])
+            undo = self.api("/api/image/undo_blur", {"image_id": IMG})
+            self.assertEqual(undo["sha256"], self.rows[0]["sha256"])
+
+    def test_policy_and_portable_default_package(self):
+        manifest = self.root / "已标 清单.jsonl"
+        write_jsonl_atomic(manifest, self.rows)
+        policy = self.root / "policy.json"
+        bounds = dict(self.server.bounds, max_eyes_per_head=1, eye_in_head_expansion_ratio=1.25)
+        policy.write_text(json.dumps({"annotation_integrity": bounds}), encoding="utf-8")
+        with StudioServer(manifest, policy_path=policy) as other:
+            self.assertEqual(other.state()["annotation_integrity"], bounds)
+            self.assertEqual(other.check({}, package=True)[1]["package_name"], "submission.tar")
+
+    def test_parallel_updates_preserve_fields(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(self.api, "/api/record/save", {"image_id": IMG, **edit})
+                    for edit in [{"style_tags": ["kemono"]}, {"scene_tags": ["action_motion"]}]]
+            jobs.append(pool.submit(self.api, "/api/image/blur", BLUR))
+            for job in jobs:
+                self.assertTrue(job.result()["ok"])
+        first, second = read_jsonl(self.manifest)
+        self.assertEqual(first["sha256"], digest(self.png.read_bytes()))
+        self.assertEqual(first["scene_tags"], ["action_motion"])
+        self.assertEqual(first["style_tags"], ["kemono"])
+        self.assertEqual(second, self.rows[1])
+
+    def test_review_and_rejected_package(self):
+        self.rows[0]["label_source"] = "auto_model"
+        write_jsonl_atomic(self.manifest, self.rows)
+        for edit in ({"label_source": "manual"}, {"review_status": "other"}, {"review_status": None},
+                     {"label_source": "invalid", "review_status": "approved", "annotations": [HEAD]}):
+            self.api("/api/record/save", {"image_id": IMG, **edit}, 400)
+        for route, field in (("lint", "require_reviewed"), ("package", "allow_unreviewed_drafts"),
+                             ("package", "strict_l2_scrubbed")):
+            self.api("/api/" + route, {field: 1}, 400)
+
+        def save(i, status):
+            return self.api("/api/record/save", {"image_id": self.rows[i]["image_id"], "review_status": status})
+
+        self.assertEqual(save(0, "draft_auto")["summary"]["draft_auto_count"], 1)
+        self.assertEqual(save(1, "rejected")["summary"]["rejected_count"], 1)
+        self.assertTrue(self.api("/api/lint", {})["ok"])
+        checked = self.api("/api/lint", {"require_reviewed": True})
+        self.assertEqual(checked["error_count"], 1)
+        self.assertEqual(checked["errors"][0]["code"], "DRAFT_AUTO_UNREVIEWED")
+        self.assertEqual(self.api("/api/package", {}, 422)["errors"], checked["errors"])
+        self.assertFalse(list(self.root.glob("*.tar")))
+        self.assertEqual(self.api("/api/package", {"allow_unreviewed_drafts": True})["record_count"], 1)
+        approved = save(0, "approved")
+        self.assertEqual(approved["record"]["label_source"], "auto_model")
+        self.assertEqual(approved["summary"]["approved_count"], 1)
+        self.assertEqual(self.api("/api/image/blur", BLUR)["summary"]["approved_count"], 1)
+        self.api("/api/image/undo_blur", {"image_id": IMG})
+        receipt = self.api("/api/package", {})
+        self.assertEqual((receipt["record_count"], receipt["excluded_rejected_count"]), (1, 1))
+        with tarfile.open(receipt["package_path"]) as archive:
+            self.assertNotIn("images/img_0002.jpg", archive.getnames())
+            self.assertNotIn(b"img_0002", archive.extractfile("SHA256SUMS").read())
+            self.assertEqual(json.loads(archive.extractfile("labeled_manifest.jsonl").read()), approved["record"])
+        save(0, "rejected")
+        self.assertEqual(self.api("/api/package", {}, 422)["errors"][0]["code"], "EMPTY_MANIFEST")
+
+    def test_yolo_overlay_matches_image_id_or_filename(self):
+        write_jsonl_atomic(self.manifest, [self.rows[0] | {"image_id": "other_id"}])
+        specs = [f"YOLO={self.root}"]
+        by_id = self.root / "other_id.txt"
+        by_name = self.root / "img_0001.txt"
+        by_id.write_bytes(b"1 .5 .5 .25 .25")
+        with StudioServer(self.manifest, model_labels=specs) as server:
+            boxes = server.state()["model_overlays"][0]["by_image"]
+            self.assertEqual(boxes["other_id"][0]["category"], "head")
+        by_name.write_bytes(b"0 .5 .5 .5 .5")
+        with self.assertRaises(SchemaValidationError):
+            StudioServer(self.manifest, model_labels=specs)
+        by_id.unlink()
+        with StudioServer(self.manifest, model_labels=specs) as server:
+            boxes = server.state()["model_overlays"][0]["by_image"]
+            self.assertEqual(boxes["other_id"][0]["category"], "body")
+        by_name.write_bytes(b"1 .1 .5 .24 .5")
+        with self.assertRaises(SchemaValidationError):
+            StudioServer(self.manifest, model_labels=specs)
+
+    def test_model_overlays_and_invalid_inputs(self):
+        coco = self.root / "model.json"
+        data = {"images": [{"id": 4, "file_name": "images/img_0001.png"}],
+                "categories": [{"id": 1, "name": "body"}],
+                "annotations": [{"image_id": 4, "category_id": 1, "bbox": [0, 0, 48, 64], "score": .75}]}
+        coco.write_text(json.dumps(data), encoding="utf-8")
+        hints = self.root / "qc.jsonl"
+        specs = [f"COCO={coco}", f"提示={hints}"]
+        with StudioServer(self.manifest, model_labels=specs, qc_hints=hints) as server:
+            a, b, c = server.state()["model_overlays"]
+            self.assertEqual(a["by_image"][IMG], [{"category": "body", "bbox_xyxy": [0, 0, .5, .5],
+                                                   "score": .75, "message": None}])
+            self.assertEqual(b["by_image"], c["by_image"])
+            self.assertEqual(c["slot"], 3)
+        data["annotations"][0]["bbox"] = [-1, 0, 48, 64]
+        coco.write_text(json.dumps(data), encoding="utf-8")
+        for specs in (["bad"], [f"name={coco}"]):
+            with self.assertRaises(SchemaValidationError):
+                StudioServer(self.manifest, model_labels=specs)
+        specs = [f"m{i}={hints}" for i in range(8)]
+        with StudioServer(self.manifest, model_labels=specs) as server:
+            self.assertEqual([(m["slot"], m["key"]) for m in server.state()["model_overlays"]],
+                             [(i, str(i + 1)) for i in range(1, 9)])
+        for labels, qc in ((specs + [f"extra={hints}"], None), (specs, hints)):
+            with self.assertRaisesRegex(SchemaValidationError, "最多支持 8"):
+                StudioServer(self.manifest, model_labels=labels, qc_hints=qc)
+        bad = self.root / "bad.jsonl"
+        for changes in ({"score": 2}, {"score": True}, {"bbox_xyxy": [-.01, 0, .6, .4]},
+                        {"category": "invalid"}, {"bbox_xyxy": [0, 0, float("nan"), .5]}):
+            bad.write_text(json.dumps({"image_id": IMG, "annotations": [HEAD | changes]}), encoding="utf-8")
+            with self.assertRaises(SchemaValidationError):
+                StudioServer(self.manifest, model_labels=[f"bad={bad}"])
+        write_jsonl_atomic(bad, [{"file_name": "../img_0001.png", "annotations": [HEAD]}])
+        with self.assertRaises(PathSafetyError):
+            StudioServer(self.manifest, model_labels=[f"bad={bad}"])
+        bad.write_bytes(b"invalid")
+        with self.assertRaises(SchemaValidationError):
+            StudioServer(self.manifest, model_labels=[f"bad={bad}"])
+
+    def test_package_privacy_and_integrity(self):
+        self.rows[0]["consent_tier"] = "L2_public_scrubbed"
+        write_jsonl_atomic(self.manifest, self.rows)
+        blocked = self.api("/api/package", {"strict_l2_scrubbed": True}, 422)
+        self.assertEqual(blocked["error_code"], "LINT_FAILED")
+        self.assertEqual(blocked["errors"][0]["code"], "L2_UNSCRUBBED")
+        self.assertFalse(list(self.root.glob("*.tar")))
+        review = self.api("/api/package", {"output_name": "review.tar"})
+        self.assertEqual(review["warnings"], [])
+        self.assertEqual(review["record_count"], 2)
+        self.api("/api/record/save", {"image_id": IMG, "privacy_scrubbed": True})
+        for bad in ("bad.zip", "../escape.tar", "CON.tar", "标签.tar", ""):
+            self.api("/api/package", {"output_name": bad}, 400)
+        self.api("/api/package", {"allow_unreviewed_l2": "true"}, 400)
+        result = self.api("/api/package", {})
+        self.assertEqual(result["record_count"], 2)
+        self.assertEqual(result["package_name"], "submission_raw_manifest.tar")
+        path = Path(result["package_path"])
+        self.assertEqual(path, self.root / result["package_name"])
+        self.assertEqual(result["package_sha256"], digest(path.read_bytes()))
+        self.assertEqual(self.api("/api/package", {}), result)
+        with tarfile.open(path) as archive:
+            self.assertEqual(archive.getnames(), ["SHA256SUMS", "images/img_0001.png",
+                                                  "images/img_0002.jpg", "labeled_manifest.jsonl"])
+            members = {}
+            for item in archive:
+                self.assertEqual((item.mode, item.uid, item.gid, item.mtime), (0o444, 0, 0, 0))
+                members[item.name] = archive.extractfile(item).read()
+            checksums = members.pop("SHA256SUMS")
+            self.assertEqual(checksums, "".join(f"{digest(v)}  {k}\n" for k, v in members.items()).encode())
+            self.assertEqual(members["labeled_manifest.jsonl"], self.manifest.read_bytes())
+            for row in self.rows:
+                self.assertEqual(members["images/" + row["file_name"]],
+                                 (self.images / row["file_name"]).read_bytes())
+        self.api("/api/record/save", {"image_id": IMG, "style_tags": ["kemono"]})
+        updated = self.api("/api/package", {"output_name": None})
+        self.assertNotEqual(updated["package_name"], result["package_name"])
+        self.assertEqual(updated, self.api("/api/package", {}))
+        self.api("/api/package", {"output_name": result["package_name"]}, 400)
+        self.png.write_bytes(b"changed")
+        self.api("/images/img_0001.png", status=400)
+        self.api("/api/package", {}, 422)
+        self.assertEqual(digest(path.read_bytes()), result["package_sha256"])
+
+    def test_shutdown_discards_backup(self):
+        backup = Path(self.server.backup_dir.name)
+        self.api("/api/image/blur", BLUR)
+        self.assertTrue(list(backup.iterdir()))
+        self.assertEqual(self.api("/api/shutdown", {}), {"ok": True, "message": "工作台已安全关闭。"})
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
+        self.assertFalse(backup.exists())
+
+    def test_cli_browser_opt_in(self):
+        for mode in ([], ["--json"]):
+            for flags in ([], ["--no-open"], ["--open"]):
+                with self.subTest(mode=mode, flags=flags), patch("webbrowser.open") as launch, \
+                        patch.object(StudioServer, "serve_forever") as serve, patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(main(["studio", "--manifest", str(self.manifest), *mode, *flags]), 0)
+                    serve.assert_called_once_with()
+                    line, = out.getvalue().splitlines()
+                    url = json.loads(line)["url"] if mode else line.removeprefix("工作台已启动，请打开 ")
+                    self.assertRegex(url, r"^http://127\.0\.0\.1:\d+/\?token=\S+$")
+                    if flags == ["--open"]:
+                        launch.assert_called_once_with(url)
+                    else:
+                        launch.assert_not_called()
+
+    def test_cli_startup_json(self):
+        cmd = [sys.executable, "-O", "-m", "openfurryaf_data",
+               "studio", "--manifest", str(self.manifest), "--json"]
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONDONTWRITEBYTECODE="1")
+        env.pop("PYTHONUNBUFFERED", None)
+        help_text = subprocess.run(cmd[:5] + ["--help"], capture_output=True, env=env, timeout=15)
+        self.assertEqual(help_text.returncode, 0)
+        self.assertIn(b"ofaf studio", help_text.stdout)
+        self.assertIn(b"--open", help_text.stdout)
+        self.assertIn(b"--no-open", help_text.stdout)
+        rejected = subprocess.run(cmd + ["--host", "0.0.0.0"], capture_output=True, env=env, timeout=15)
+        self.assertEqual(rejected.returncode, 11)
+        self.assertEqual(json.loads(rejected.stdout)["error_code"], "PATH_UNSAFE")
+        labels = self.root / "labels"
+        labels.mkdir()
+        (labels / "img_0001.txt").write_bytes(b"2 .5 .5 .25 .25 .9")
+        cmd.extend(["--model-labels", f"First={self.manifest}", "--model-labels", f"Second={labels}"])
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as proc:
+            timer = threading.Timer(20, proc.kill)
+            timer.start()
+            try:
+                startup = json.loads(proc.stdout.readline())
+                self.assertTrue(startup["ok"])
+                self.assertEqual(startup["host"], "127.0.0.1")
+                self.assertEqual(startup["manifest_path"], str(self.manifest))
+                self.assertEqual(startup["images_dir"], str(self.images))
+                url = urlsplit(startup["url"])
+                self.assertEqual((url.scheme, url.hostname, url.path), ("http", "127.0.0.1", "/"))
+                self.assertEqual(url.port, startup["port"])
+                token = parse_qs(url.query)["token"][0]
+                status, _, page = request(url.port, url.path + "?" + url.query)
+                self.assertEqual(status, 200)
+                self.assertEqual(page, ASSET.read_bytes())
+                status, _, raw = request(url.port, "/api/state", headers=[("X-OFAF-Token", token)])
+                self.assertEqual(status, 200)
+                state = json.loads(raw)
+                self.assertEqual(state["records"], self.rows)
+                first, second = state["model_overlays"]
+                self.assertEqual([(m["name"], m["key"], m["slot"]) for m in (first, second)],
+                                 [("First", "2", 1), ("Second", "3", 2)])
+                self.assertNotEqual(first["color"], second["color"])
+                self.assertEqual(first["by_image"][IMG][0]["category"], "head")
+                self.assertEqual(second["by_image"][IMG], [{"category": "eye", "score": .9,
+                                                            "bbox_xyxy": [.375, .375, .625, .625],
+                                                            "message": None}])
+                status, _, raw = request(url.port, "/api/shutdown", {}, [("X-OFAF-Token", token)])
+                self.assertEqual(status, 200)
+                self.assertTrue(json.loads(raw)["ok"])
+                self.assertEqual(proc.communicate(timeout=10), (b"", b""))
+                self.assertEqual(proc.returncode, 0)
+            finally:
+                timer.cancel()
+                if proc.poll() is None:
+                    proc.kill()
+
+
+if __name__ == "__main__":
+    unittest.main()

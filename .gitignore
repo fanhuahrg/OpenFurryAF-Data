@@ -1,0 +1,52 @@
+# Raw media & private data (NEVER commit real photos or local datasets)
+data/
+raw_images/
+datasets/
+*.jpg
+*.jpeg
+*.png
+!docs/assets/openfurryaf_*.png
+*.webp
+*.tif
+*.tiff
+*.bmp
+*.raw
+*.nef
+*.arw
+*.cr3
+*.raf
+*.dng
+
+# Private consent ledgers & identity mappings (MUST stay local only)
+*consent_ledger*.csv
+!schemas/consent_ledger.template.csv
+*identity_map*
+*cn_mapping*
+*.private.*
+
+# Model weights, caches, and runtime artifacts
+*.pt
+*.pth
+*.onnx
+*.bin
+*.npz
+*.npy
+*.ckpt
+*.safetensors
+.cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+
+# Local environment & OS files
+.env
+.env.*
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

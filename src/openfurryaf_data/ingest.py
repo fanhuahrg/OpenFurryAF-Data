@@ -1,0 +1,257 @@
+"""Anonymous image intake and shoot-level withdrawal."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import struct
+import zlib
+import tempfile
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+from PIL import Image, ImageOps
+
+from .contracts import (
+    ALLOWED_CONSENT_TIERS, ALLOWED_MAX_EDGE_MAX, ALLOWED_MAX_EDGE_MIN,
+    ALLOWED_NEG_CATEGORIES, ALLOWED_SAMPLE_TYPES, ALLOWED_SCENE_TAGS,
+    ALLOWED_STYLE_TAGS, DEFAULT_MAX_EDGE, RE_CONSENT_REF_HASH, RE_SHOOT_ID,
+    SCHEMA_VERSION, atomic_write_bytes, atomic_write_text_lf, check_output_dir, compute_sha256_bytes,
+    ensure_within_root, infer_orientation, read_jsonl, validate_portable_filename,
+    write_jsonl_atomic,
+)
+from .errors import ConsentError, ImageIntegrityError, PathSafetyError, SchemaValidationError
+from .importers import apply_labels
+from .linter import require_valid_records, verify_container
+
+_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+
+
+def _check_shoot_id(value: str) -> None:
+    if not isinstance(value, str) or not RE_SHOOT_ID.fullmatch(value):
+        raise SchemaValidationError("shoot_id 必须为 shoot_ 加 6 至 32 位小写字母或数字。")
+
+
+def _check_tags(name: str, tags: list[str], allowed: frozenset[str]) -> None:
+    if (not isinstance(tags, list)
+            or any(not isinstance(t, str) or t not in allowed for t in tags)
+            or len(set(tags)) != len(tags)):
+        raise SchemaValidationError(f"{name} 必须是合法且无重复的标签列表。")
+
+
+def _scrub(path: Path, max_edge: int, quality: int) -> tuple[bytes, int, int, tuple[int, int], int]:
+    verify_container(path)
+    with Image.open(path) as original:
+        raw_size = original.size
+        orientation = original.getexif().get(274, 1)
+        original.load()
+        rgb = ImageOps.exif_transpose(original).convert("RGB")
+    if max(rgb.size) > max_edge:
+        rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS, reducing_gap=None)
+    if min(rgb.size) < 64:
+        raise ValueError("缩放后图片短边不足 64 像素。")
+    rgb.info.clear()
+    buf = BytesIO()
+    rgb.save(buf, format="JPEG", quality=quality)
+    return buf.getvalue(), rgb.width, rgb.height, raw_size, orientation
+
+
+def _candidates(root: Path) -> list[Path]:
+    paths = []
+    for entry in root.rglob("*"):
+        if entry.is_symlink() or entry.suffix.lower() in _EXTENSIONS or entry.is_dir():
+            ensure_within_root(root, entry)
+        if entry.suffix.lower() in _EXTENSIONS and entry.is_file():
+            paths.append(entry)
+    return sorted(paths, key=lambda p: (p.as_posix().casefold(), p.as_posix()))
+
+
+def _publish_batch(stage: Path, target: Path, paths: list[str]) -> None:
+    """Publish a new directory, or replace just the batch files with rollback."""
+    if not target.exists():
+        os.replace(stage, target)
+        return
+    backups = stage / ".previous"
+    backups.mkdir()
+    for name in paths:
+        dest = target / name
+        if ensure_within_root(target, dest) != dest or (dest.exists() and not dest.is_file()):
+            raise PathSafetyError("输出文件存在重定向或与目录重名。")
+        if dest.exists():
+            backup = backups / name
+            backup.parent.mkdir(exist_ok=True)
+            try:
+                os.link(dest, backup)
+            except OSError:
+                shutil.copy2(dest, backup)
+
+    images = target / "images"
+    new_images_dir = not images.exists()
+    images.mkdir(exist_ok=True)
+    published = []
+    try:
+        for name in paths:
+            os.replace(stage / name, target / name)
+            published.append(name)
+    except OSError:
+        for name in reversed(published):
+            backup = backups / name
+            if backup.exists():
+                os.replace(backup, target / name)
+            else:
+                (target / name).unlink()
+        if new_images_dir:
+            images.rmdir()
+        raise
+
+
+def ingest_shoot(
+    input_dir: Path, output_dir: Path, *, shoot_id: str, consent_tier: str | None = None,
+    scene_tags: list[str], sample_type: str = "positive", neg_category: str | None = None,
+    style_tags: list[str] | None = None, max_edge: int = DEFAULT_MAX_EDGE,
+    consent_ref_hash: str | None = None, jpeg_quality: int = 92, strict_corrupt: bool = False,
+    with_labels_path: Path | None = None, label_format: str | None = None,
+    classes_path: Path | None = None, label_source: str = "imported",
+    labels_oriented_as: str = "transposed", strict_ambiguous: bool = False,
+) -> dict[str, Any]:
+    """Stage a complete batch before publishing. No consent tier is inferred."""
+    if not isinstance(consent_tier, str) or consent_tier not in ALLOWED_CONSENT_TIERS:
+        raise ConsentError(
+            "缺少有效授权，禁止接收 L3 或未授权素材。",
+            hint="请先确认并显式填写 L1_dual_consent 或 L2_public_scrubbed。",
+        )
+    _check_shoot_id(shoot_id)
+    if with_labels_path is not None and label_format not in ("yolo", "coco", "xanylabeling"):
+        raise SchemaValidationError("--with-labels 必须指定 --label-format yolo、coco 或 xanylabeling。")
+    if with_labels_path is None and label_format is not None:
+        raise SchemaValidationError("--label-format 需要同时指定 --with-labels。")
+    if classes_path is not None and label_format != "yolo":
+        raise SchemaValidationError("--classes-file 仅用于 YOLO。")
+    if label_source not in ("auto_model", "imported") or labels_oriented_as not in ("transposed", "raw"):
+        raise SchemaValidationError("预标来源或方向无效。")
+    if type(strict_ambiguous) is not bool:
+        raise SchemaValidationError("strict_ambiguous 必须为布尔值。")
+    if type(max_edge) is not int or not ALLOWED_MAX_EDGE_MIN <= max_edge <= ALLOWED_MAX_EDGE_MAX:
+        raise SchemaValidationError("max_edge 必须是 1280 至 2560 的整数。")
+    if type(jpeg_quality) is not int or not 1 <= jpeg_quality <= 100:
+        raise SchemaValidationError("jpeg_quality 必须是 1 至 100 的整数。")
+    if consent_ref_hash is not None and (
+        not isinstance(consent_ref_hash, str) or not RE_CONSENT_REF_HASH.fullmatch(consent_ref_hash)
+    ):
+        raise SchemaValidationError("consent_ref_hash 必须为 16 至 64 位小写十六进制。")
+    if not scene_tags:
+        raise SchemaValidationError("请至少提供一个 scene_tags 场景标签。")
+    _check_tags("scene_tags", scene_tags, ALLOWED_SCENE_TAGS)
+    if style_tags is None:
+        style_tags = []
+    _check_tags("style_tags", style_tags, ALLOWED_STYLE_TAGS)
+    if not isinstance(sample_type, str) or sample_type not in ALLOWED_SAMPLE_TYPES:
+        raise SchemaValidationError("sample_type 无效。")
+    if sample_type == "hard_negative":
+        if not isinstance(neg_category, str) or neg_category not in ALLOWED_NEG_CATEGORIES:
+            raise SchemaValidationError("困难负样本必须指定有效的 neg_category。")
+    elif neg_category is not None:
+        raise SchemaValidationError("正样本不能指定 neg_category。")
+
+    check_output_dir(Path(output_dir))
+    root, target = Path(input_dir).resolve(), Path(output_dir).resolve()
+    if not root.is_dir() or target.is_relative_to(root) or root.is_relative_to(target):
+        raise PathSafetyError("原片目录必须存在，输出目录和原片目录不得相同或相互包含。")
+    images_dir = target / "images"
+    manifest = target / "raw_manifest.jsonl"
+    for child in (images_dir, manifest, target / "SHA256SUMS"):
+        resolved = ensure_within_root(target, child)
+        if resolved != child or resolved.is_relative_to(root):
+            raise PathSafetyError("输出路径存在重定向或指向原片目录。")
+    paths = _candidates(root)
+    records, rejected, duplicates = [], [], []
+    originals, label_summary = {}, {}
+    seen: dict[str, str] = {}
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".ingest-") as tmp:
+        stage = Path(tmp)
+        for index, path in enumerate(paths, 1):
+            try:
+                payload, width, height, raw_size, orientation = _scrub(path, max_edge, jpeg_quality)
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError,
+                    EOFError, IndexError, TypeError, OverflowError, struct.error, zlib.error) as exc:
+                issue = {"source_index": index, "reason": type(exc).__name__}
+                if strict_corrupt:
+                    raise ImageIntegrityError(f"第 {index} 张图片解码或尺寸检查失败。", details=issue) from exc
+                rejected.append(issue)
+                continue
+            digest = compute_sha256_bytes(payload)
+            if digest in seen:
+                duplicates.append({"source_index": index, "duplicate_of": seen[digest]})
+                continue
+            image_id = f"{shoot_id}_{len(records) + 1:04d}"
+            name = validate_portable_filename(f"{image_id}.jpg")
+            atomic_write_bytes(stage / "images" / name, payload)
+            seen[digest] = image_id
+            record = {
+                "schema_version": SCHEMA_VERSION, "image_id": image_id, "file_name": name,
+                "sha256": digest, "width": width, "height": height,
+                "orientation": infer_orientation(width, height), "shoot_id": shoot_id,
+                "consent_tier": consent_tier, "privacy_scrubbed": False, "max_edge_px": max_edge,
+                "review_status": "unreviewed", "label_source": "manual",
+                "sample_type": sample_type, "neg_category": neg_category,
+                "scene_tags": scene_tags, "style_tags": style_tags, "split": None,
+                "identity_cluster_ids": [], "sample_weight": None, "annotations": [],
+            }
+            if consent_ref_hash is not None:
+                record["consent_ref_hash"] = consent_ref_hash
+            records.append(record)
+            if with_labels_path is not None:
+                if path.name in originals:
+                    raise SchemaValidationError("同名原片不能共用一份预标，请分批入库。")
+                # Pixel labels refer to the original resolution, before thumbnail scaling.
+                raw = labels_oriented_as == "raw"
+                w, h = raw_size if raw or orientation not in (5, 6, 7, 8) else raw_size[::-1]
+                originals[path.name] = {"image_id": image_id, "file_name": name, "width": w, "height": h,
+                                        "exif_orientation": orientation if raw else 1}
+        if not records:
+            raise ImageIntegrityError("没有可用图片。", details={"rejected": rejected})
+        if with_labels_path is not None:
+            label_summary = apply_labels(
+                records, with_labels_path, label_format, originals=originals, classes_path=classes_path,
+                label_source=label_source, strict_ambiguous=strict_ambiguous,
+            )
+        manifest_sha = write_jsonl_atomic(stage / manifest.name, records)
+        sums = {f"images/{rec['file_name']}": rec["sha256"] for rec in records}
+        sums[manifest.name] = manifest_sha
+        atomic_write_text_lf(stage / "SHA256SUMS", "".join(
+            f"{sums[name]}  {name}\n" for name in sorted(sums)
+        ))
+        image_paths = [f"images/{rec['file_name']}" for rec in records]
+        _publish_batch(stage, target, [*image_paths, "SHA256SUMS", manifest.name])
+
+    return {
+        "ok": True, **label_summary, "shoot_id": shoot_id, "consent_tier": consent_tier, "max_edge_px": max_edge,
+        "ingested_count": len(records), "rejected": rejected, "duplicates_skipped": duplicates,
+        "manifest_path": str(manifest), "manifest_sha256": manifest_sha, "images_dir": str(images_dir),
+    }
+
+
+def withdraw_shoot(
+    manifest_path: Path, output_manifest_path: Path, *, shoot_ids: list[str],
+) -> dict[str, Any]:
+    if not isinstance(shoot_ids, list) or not shoot_ids:
+        raise SchemaValidationError("至少需要一个待撤回的 shoot_id。")
+    for value in shoot_ids:
+        _check_shoot_id(value)
+    targets = set(shoot_ids)
+    removed, kept = [], []
+    for record in read_jsonl(manifest_path):
+        _check_shoot_id(record.get("shoot_id"))
+        if not isinstance(record.get("image_id"), str):
+            raise SchemaValidationError("清单缺少有效 image_id。")
+        (removed if record["shoot_id"] in targets else kept).append(record)
+    require_valid_records(kept, allow_unlabeled=True)
+    digest = write_jsonl_atomic(output_manifest_path, kept)
+    return {
+        "ok": True, "removed_shoot_ids": sorted({r["shoot_id"] for r in removed}),
+        "removed_count": len(removed), "remaining_count": len(kept),
+        "removed_image_ids": [r["image_id"] for r in removed],
+        "output_manifest_path": str(output_manifest_path), "output_manifest_sha256": digest,
+    }

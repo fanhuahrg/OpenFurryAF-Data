@@ -1,0 +1,94 @@
+# OpenFurryAF-Data
+
+<p align="center">
+  <img src="docs/assets/openfurryaf_hero_banner.png" alt="OpenFurryAF-Data Hero Banner (FPW UIKIT)" width="100%">
+</p>
+
+**跨品牌兽装自动对焦（AF）开放数据规范、AI Agent 友好脱敏标注流程与净室数据基建。**
+
+`OpenFurryAF-Data` 是一个**平台无关、100% 净室、非生成式**的上游社区数据基础设施项目。采用**「公开规范工具 + 受控私有图片池 + 本机私密授权台账」三层隔离架构**，让兽装摄影师、产品设计师与各品牌相机开发者能够在保护毛主隐私与核心标注资产的前提下高效协作。
+
+---
+
+## 核心特色与边界
+
+| 我们提供什么（公开层） | 我们坚决不做什么（红线切割） |
+| :--- | :--- |
+| 统一的 `Body / Head / Eye` 标注规范与 10 大类困难负样本 SOP | **绝不把真实照片上传公开 GitHub**（真实图片仅在 Tier 2 受控池流转） |
+| **AI Agent 友好工作流**：一句话告诉 Agent 照片路径，自动脱敏并拉起全中文标注工作台 | **绝不用于**任何生成式 AI（不生图、不修图、不学画风、不还原图像） |
+| 面向兽装痛点深度优化的本地浏览器全中文标注与路人打码工作台（`ofaf studio`） | **绝不做**毛主 CN 名称识别 / 实名身份检索库，仅用不可反查匿名集群 ID |
+| 100% 净室入库脱敏、场次防泄漏、匿名降权、有效桶配比审计与 YOLO/COCO 导出 | **不涉及**任何单一品牌的机内固件逆向、NPU 编译、模型烧录或联调 |
+
+---
+
+## 三层隔离与端到端流水线全景
+
+<p align="center">
+  <img src="docs/assets/openfurryaf_3tier_pipeline.png" alt="OpenFurryAF-Data 3-Tier Architecture & Pipeline" width="100%">
+</p>
+
+---
+
+## 仓库目录导航
+
+```text
+OpenFurryAF-Data/
+├── AGENTS.md                          # AI Agent 协作契约与红线护栏
+├── skills/
+│   └── ofaf-workflow/SKILL.md         # AI Agent 一键引导“脱敏 → 中文标注 → 质检打包”技能
+├── docs/
+│   ├── 00_charter_and_roles.md        # 共建章程、四条红线与异步角色分工
+│   ├── 01_annotation_sop.md           # Body/Head/Eye 标注规范与 10 大类困难负样本 SOP
+│   ├── 02_consent_and_privacy.md      # 兽装素材授权明白纸、三级准入与脱敏规范
+│   ├── 03_eval_and_ratio_protocol.md  # 统一评测口径（PhotoW / Zero-FP）与配比审计规范
+│   ├── 04_pilot_playbook.md           # 380 张漫展/运动首期小批量试点执行手册
+│   └── 05_storage_and_training_governance.md  # 三层存储、分级训练治理与私有辅助接口说明
+├── schemas/
+│   ├── manifest_record.schema.json    # 标准化 JSONL 单行记录 JSON Schema
+│   ├── bucket_policy.example.json     # 样本配比与风控门禁配置模板
+│   └── consent_ledger.template.csv    # 贡献者本地留存的授权台账模板（永不上传）
+├── examples/
+│   └── sample_manifest.jsonl          # 100% 合成虚拟示例数据清单
+├── src/openfurryaf_data/              # CLI、数据处理模块、本地服务与内嵌工作台
+├── tools/                             # 净室 CLI 工具箱与 ofaf studio 中文工作台使用说明
+└── tests/                             # 自动化与 python -O 红队门禁单测
+```
+
+---
+
+## 快速阅读入口
+
+- **首次了解 / 评估是否加入共建**：[共建章程与分工](docs/00_charter_and_roles.md) · [三层存储与分级训练治理](docs/05_storage_and_training_governance.md)
+- **发给毛主确认授权**：[授权明白纸与隐私脱敏约定](docs/02_consent_and_privacy.md)
+- **AI Agent 一键带跑流程**：[AGENTS.md](AGENTS.md) · [skills/ofaf-workflow/SKILL.md](skills/ofaf-workflow/SKILL.md)
+- **参与选图与标注复核**：[标注规范与 10 大类困难负样本 SOP](docs/01_annotation_sop.md) · [380 张试点手册](docs/04_pilot_playbook.md)
+- **各品牌相机开发者消费数据**：[manifest_record.schema.json](schemas/manifest_record.schema.json) · [统一评测与配比规范](docs/03_eval_and_ratio_protocol.md)
+
+---
+
+## 快速开始
+
+需要 Python 3.10+、Pillow 10+ 和 NumPy 1.24+。在仓库根目录用 PowerShell 运行以下命令。示例假设已明确取得摄影师与毛主双授权，原片和输出都在仓库外。请按实际授权和场景填写参数，每场使用独立的匿名场次号与输出目录。
+
+```powershell
+$env:PYTHONPATH='src'
+python -O -m openfurryaf_data ingest --input ../photos --out ../shoot_demo01 --shoot-id shoot_demo01 --consent L1_dual_consent --scene convention_indoor --json
+python -O -m openfurryaf_data studio --manifest ../shoot_demo01/raw_manifest.jsonl
+```
+
+工作台默认只打印本机链接。保留终端，点击完整链接进入标注页。需要自动打开时才加 `--open`，原有 `--no-open` 仍有效。已有预标可在入库时传 `--with-labels` 和 `--label-format`。只想对照时，启动工作台时重复传 `--model-labels 名称=路径`，详见[工具用法](tools/README.md)。
+
+- 按 **`·`**（`1` 左侧的反引号键，也支持 `~`）切换全部模型，**`1`** 切换人工标注，**`2–9`** 逐个切换最多 8 个对照层，含可选的质检提示。
+- `Q / W / E` 画全身、兽头、兽眼，`V` 选择，`Tab` 切父头，`M` 给路人打码，`R` 复位视图。`N` 打开难负例弹窗，弹窗内 `1–9、0` 用于选类。
+- `Enter` 通过并跳到下一张，`X` 退回废片，`?` 查看帮助。完成后点击“打包提交”生成本地场次包，再安全退出。也可以在保存后单独体检。
+
+```powershell
+python -O -m openfurryaf_data lint --manifest ../shoot_demo01/raw_manifest.jsonl --images-dir ../shoot_demo01/images --strict-reviewed --json
+```
+
+## 推进节奏
+
+- **Step A（已完成）**：仓库骨架、6 份核心规范与治理文档、JSON Schema、AI Agent 技能契约定稿。
+- **Step B（已完成）**：100% 净室 `ofaf` CLI 核心内核（`ingest / withdraw / import / lint / split-dedup / audit / export` + 外部 Provider SPI）与 `python -O` 全量红队单测。
+- **Step C（已完成）**：[本地浏览器工作台 `ofaf studio`](tools/README.md) 支持多模型对照、快速审核、按需打码和本地打包。
+- **Step D（准备启动）**：发布公开规范和工具到 GitHub，与首批摄影师和相机开发者按[试点手册](docs/04_pilot_playbook.md)开展 380 张漫展与运动照片试点。照片和私密台账不随仓库发布。

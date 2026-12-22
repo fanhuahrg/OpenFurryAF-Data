@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openfurryaf-data.org/schemas/manifest_record.schema.json",
+  "title": "OpenFurryAF-Data Manifest Record v0.1",
+  "description": "Platform-agnostic canonical single-image record for non-generative fursuit AF object detection datasets. All bounding boxes are normalized [x1, y1, x2, y2] in [0, 1] after physical EXIF orientation normalization.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "image_id",
+    "file_name",
+    "sha256",
+    "width",
+    "height",
+    "orientation",
+    "shoot_id",
+    "consent_tier",
+    "sample_type",
+    "scene_tags",
+    "annotations"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1"
+    },
+    "image_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{3,63}$",
+      "description": "Opaque anonymized image identifier without real names or paths."
+    },
+    "file_name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{1,127}\\.(jpg|png)$",
+      "description": "Portable sanitized basename only (no directory separators, no spaces, no real CN)."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Lowercase SHA-256 hex digest of the scrubbed, EXIF-normalized image file."
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 64
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 64
+    },
+    "orientation": {
+      "type": "string",
+      "enum": ["landscape", "portrait", "square"]
+    },
+    "shoot_id": {
+      "type": "string",
+      "pattern": "^shoot_[a-z0-9]{6,32}$",
+      "description": "Opaque session/shoot identifier used as atomic grouping key for anti-leakage splits."
+    },
+    "consent_tier": {
+      "type": "string",
+      "enum": ["L1_dual_consent", "L2_public_scrubbed"],
+      "description": "L3 unauthorized candid shots are strictly forbidden and rejected at ingest."
+    },
+    "consent_ref_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{16,64}$",
+      "description": "Optional one-way hash linking back to the contributor's private local consent ledger."
+    },
+    "privacy_scrubbed": {
+      "type": "boolean",
+      "default": false,
+      "description": "True when L2 background bystander faces have been reviewed/blurred in the scrubbed copy."
+    },
+    "max_edge_px": {
+      "type": ["integer", "null"],
+      "minimum": 640,
+      "maximum": 4096,
+      "description": "Optional record of the configured long-edge cap applied during ingest (default 2048)."
+    },
+    "review_status": {
+      "type": "string",
+      "enum": ["unreviewed", "draft_auto", "approved", "rejected"],
+      "default": "unreviewed",
+      "description": "Human review workflow state: unreviewed (blank/WIP), draft_auto (imported/model pre-label pending human check), approved (human verified), rejected (excluded from packaging, splitting, auditing and training exports)."
+    },
+    "label_source": {
+      "type": "string",
+      "enum": ["manual", "imported", "auto_model"],
+      "default": "manual",
+      "description": "Origin of current annotations for auditability."
+    },
+    "sample_type": {
+      "type": "string",
+      "enum": ["positive", "hard_negative"]
+    },
+    "neg_category": {
+      "type": ["string", "null"],
+      "enum": [
+        "real_dog",
+        "fluffy_dog",
+        "cat_bear_wildlife",
+        "human_and_animal",
+        "human_or_cosplayer",
+        "plush_or_mascot_doll",
+        "furry_fabric_blanket",
+        "sofa_indoor_clutter",
+        "con_bg_or_anime_poster",
+        "fursuit_non_head_part",
+        null
+      ],
+      "description": "Required non-null when sample_type is hard_negative; must be null for positive samples."
+    },
+    "style_tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["kemono", "kig", "realistic", "western_toony", "dragon_avian_other", "mixed"]
+      },
+      "uniqueItems": true
+    },
+    "scene_tags": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "studio_or_commission",
+          "convention_indoor",
+          "outdoor_natural",
+          "action_motion",
+          "low_light_stage",
+          "multi_character_group",
+          "closeup_portrait",
+          "distant_wide"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "split": {
+      "type": ["string", "null"],
+      "enum": ["train", "val", "community_eval", null]
+    },
+    "identity_cluster_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^anon_c[0-9]{4,8}$"
+      },
+      "uniqueItems": true,
+      "description": "Anonymous visual cluster IDs used strictly for anti-leakage grouping and frequency down-weighting. Never stores real character or owner names."
+    },
+    "sample_weight": {
+      "type": ["number", "null"],
+      "exclusiveMinimum": 0,
+      "maximum": 10.0,
+      "description": "Computed effective sample weight after identity-cluster down-weighting and normalization."
+    },
+    "annotations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ann_id", "instance_id", "category", "bbox_xyxy"],
+        "properties": {
+          "ann_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "instance_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Character instance grouping ID within this image binding body, head, and up to 2 eyes."
+          },
+          "parent_ann_id": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "For eye annotations, references the owning head ann_id. Optional for head->body."
+          },
+          "category": {
+            "type": "string",
+            "enum": ["body", "head", "eye"]
+          },
+          "bbox_xyxy": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "default": false,
+            "description": "True if clipped by image boundary (e.g. residual head >=12% visible)."
+          },
+          "occluded": {
+            "type": "boolean",
+            "default": false,
+            "description": "True if partially occluded by hair/bangs/paws/props/other subjects."
+          },
+          "blurry": {
+            "type": "boolean",
+            "default": false,
+            "description": "True if real motion blur or defocus is visibly present."
+          },
+          "small": {
+            "type": "boolean",
+            "default": false,
+            "description": "True for distant small targets."
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "sample_type": { "const": "hard_negative" } }
+      },
+      "then": {
+        "required": ["neg_category"],
+        "properties": {
+          "neg_category": { "type": "string" },
+          "annotations": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "sample_type": { "const": "positive" } }
+      },
+      "then": {
+        "properties": {
+          "neg_category": { "type": "null" },
+          "annotations": { "minItems": 1 }
+        }
+      }
+    }
+  ]
+}

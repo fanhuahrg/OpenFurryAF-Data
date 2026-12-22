@@ -1,0 +1,56 @@
+# OpenFurryAF-Data 命令行工具与本地工作台
+
+安装项目后使用 `ofaf`。也可以在源码根目录设置 `$env:PYTHONPATH='src'`，用 `python -O -m openfurryaf_data` 代替 `ofaf`。运行 `ofaf <子命令> --help` 查看完整参数。[快速开始](../README.md#快速开始)给出了从入库到体检的示例。
+
+所有子命令都接受 `--json`，可放在子命令前或后。标准输出为一个 UTF-8 JSON 对象。失败时检查退出码和 `error_code`、`message`、`hint`。工作台在启动时就输出链接，服务会持续运行到安全退出或按 `Ctrl+C`。
+
+## 八个子命令
+
+除 `ingest` 外，所有命令都需要 `--manifest <清单路径>`。下表中的输出文件或目录用 `--out` 指定。
+
+| 子命令 | 主要参数和行为 | 输出 |
+| --- | --- | --- |
+| `ingest` | `--input` 原片目录、`--shoot-id` 匿名场次号、`--consent` 授权、`--scene` 场景。按 EXIF 转正、清理元数据、缩放并匿名命名，不覆盖原片 | 独立目录，含 `images/`、`raw_manifest.jsonl`、`SHA256SUMS` |
+| `withdraw` | `--shoot-id` 可重复或用逗号分隔。受控图片副本仍需另行核销 | 剔除指定场次后的 JSONL 文件 |
+| `import` | `--source` 指定已入库图片对应的标注，`--format` 选 `yolo`、`coco` 或 `xanylabeling`。眼框归属不明时报错 | 新 JSONL 文件 |
+| `studio` | 本机浏览器内编辑、审核、打码和打包。默认读取清单同级的 `images/`，可用 `--images-dir` 指定 | 启动链接。保存时更新传入的清单，应用打码时更新脱敏副本 |
+| `lint` | 检查字段、框坐标、父子归属、每头最多两眼、负样本零框。传 `--images-dir` 检查图片，`--render-qc <目录>` 生成抽样图并默认读取同级 `images/` | 检查结果，错误退出码 13 |
+| `split-dedup` | 按 SHA-256 去重、按场次与匿名集群隔离切分、降低高频集群权重。`--lock-eval` 或 `--lock-eval-file` 锁定评测场次 | 带切分和权重的 JSONL 文件 |
+| `audit` | 比较原始占比和加权采样后占比，默认检查训练集。`--split all` 检查全清单，`--policy` 指定配比策略 | 可用 `--report-json`、`--report-md` 输出报告，违规默认返回 15 |
+| `export` | 要求 `--images-dir`。用 `--format yolo` 或 `--format coco` 选择格式，`--class-profile full` 或 `head_eye` 选择类别 | 含 `release_manifest.sha256` 的发布目录，重复导出会替换该目录，请勿混放其他文件 |
+
+入库前须明确确认 `L1_dual_consent` 或 `L2_public_scrubbed`。缺失、重复或无效授权返回 10。每场单独输出，长边默认 2048 像素，允许 1280–2560，不放大原图。默认跳过损坏图片，`--strict-corrupt` 可要求整批中止。还没标注的正样本可先用 `lint --allow-unlabeled-positives` 检查。
+
+## 预标和对照层
+
+- **原片已有标注**时，在 `ingest` 命令追加 `--with-labels <路径> --label-format yolo|coco|xanylabeling`。YOLO 和 X-AnyLabeling 使用目录，COCO 使用 JSON 文件。默认标注已按 EXIF 转正，原始像素坐标要加 `--labels-oriented-as raw`。可用 `--strict-ambiguous` 让眼框归属不明时中止，默认记录待复核项。模型预标可加 `--label-source auto_model`。
+- **已入库且需要写入标注**时，用 `import` 生成新清单，再指定该清单启动工作台。两种导入方式都支持用 `--classes-file` 指定 YOLO 类别表。
+- **仅作对照**时，在 `studio` 命令重复传 `--model-labels 名称=路径`，支持标注清单 JSONL、质检提示 JSONL、COCO JSON 或 YOLO 目录。使用与脱敏图片匹配的结果，模型名称不能重复，路径不能包含 `..` 或指向符号链接。YOLO 文件按图片编号或文件名主干匹配。可另传 `--qc-hints <提示.jsonl>`，它占最后一个对照层，合计最多 8 层。
+
+```powershell
+ofaf studio --manifest raw_manifest.jsonl --model-labels "模型A=predictions.jsonl" --model-labels "模型B=labels" --qc-hints qc.jsonl --json
+```
+
+## 工作台快捷键与保存
+
+服务只绑定 `127.0.0.1`，默认自动分配端口。**默认只打印完整链接，不自动打开浏览器**。文本模式直接点击链接，JSON 模式读取 `url`。仅在明确需要自动打开时加 `--open`，`--no-open` 保留兼容。链接含临时会话令牌，请只在本机使用。
+
+| 按键 | 操作 |
+| --- | --- |
+| `·` / `~` | 按数字 1 左侧的反引号键，切换全部模型显隐，保持人工标注的显示状态 |
+| `1` | 切换人工标注，包括当前编辑框与归属连线 |
+| `2–9` | 按传入顺序切换各对照层。上例中 `2` 控制模型 A，`3` 控制模型 B，`4` 控制质检提示 |
+| `Q / W / E`、`V` | 画全身主体（含头）、兽头、兽眼，或选择、移动和缩放标注框。先画眼也能补头关联 |
+| `Tab`、`T / O / B / S` | 切换选中兽眼的父头，或标记残头、遮挡、微糊、远小 |
+| `M` | 开关路人打码。退出工具会清空未应用的区域。应用后仅更新脱敏副本，服务退出前可单独撤销上次打码 |
+| `N` | 打开难负例弹窗。此时 `1–9、0` 只选类别，选中后清空本图标注框、保存并跳到下一张。`Esc` 取消 |
+| `Enter`、`X` | 通过并跳到下一张，或退回废片并跳到下一张 |
+| `Ctrl+S`、`Ctrl+Z` | 保存本图、撤销标注操作。采纳模型框会替换本图标注并转为待审，可撤销 |
+| `R`、`?` | 复位视图、查看完整快捷键。滚轮缩放，空格拖动或中键平移 |
+
+## 审核、打包与合池
+
+- 导入预标默认进入 `draft_auto`，用 `lint --strict-reviewed` 检查待审项。点击“打包提交”在清单同级生成本地 `.tar` 包，含 `images/`、`labeled_manifest.jsonl` 和 `SHA256SUMS`，不会上传。默认打包、切分、审计和导出会排除 `rejected`，返回 `excluded_rejected_count`，并阻断剩余的 `draft_auto`。
+- L2 图片须人工检查清晰路人正脸。未打码默认提示复核，无需打码时可以保留 `privacy_scrubbed: false`。`lint` 和 `export` 可用 `--strict-l2-scrubbed`，打包接口可传 `strict_l2_scrubbed: true` 要求所有 L2 记录均已打码。
+- `split-dedup` 可用 `--images-dir` 提取轻量指纹，或用 `--embeddings-npz` 读取外部特征。两者都省略时沿用已有集群，若无集群则仅按场次和精确哈希处理。评测锁定文件采用 UTF-8，每行一个场次。
+- `audit` 默认在违规时先写指定报告再返回 15。仅观察时可用 `--no-fail-on-violation`，此时违规仍返回 `ok: false`，进程退出码为 0。

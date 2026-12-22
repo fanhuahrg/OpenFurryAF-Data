@@ -1,0 +1,38 @@
+{
+  "policy_version": "0.1",
+  "description": "Default effective bucket-ratio and anti-skew guardrails for OpenFurryAF-Data.",
+  "effective_ratio_bounds": {
+    "positive_share_min": 0.60,
+    "positive_share_max": 0.72,
+    "hard_negative_share_min": 0.28,
+    "hard_negative_share_max": 0.40
+  },
+  "identity_dedup": {
+    "cosine_threshold": 0.90,
+    "weight_exponent": -0.35,
+    "weight_floor": 0.35,
+    "renormalize_positive_mean_to": 1.0,
+    "max_single_cluster_effective_share": 0.08
+  },
+  "orientation_bounds": {
+    "portrait_min_share": 0.25,
+    "landscape_min_share": 0.40
+  },
+  "style_max_effective_share": {
+    "kemono": 0.65,
+    "kig": 0.35,
+    "realistic": 0.30,
+    "western_toony": 0.35,
+    "dragon_avian_other": 0.25
+  },
+  "hard_negative_coverage": {
+    "min_distinct_categories": 8,
+    "max_single_neg_category_share": 0.30
+  },
+  "annotation_integrity": {
+    "max_eyes_per_head": 2,
+    "eye_in_head_expansion_ratio": 1.15,
+    "min_box_side_norm": 0.002,
+    "min_box_area_norm": 0.00001
+  }
+}
