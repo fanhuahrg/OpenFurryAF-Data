@@ -51,10 +51,8 @@ jobs:
           import tempfile
 
           root = pathlib.Path(".")
-          files = sorted(
-              p for p in root.rglob("*")
-              if p.is_file() and ".git" not in p.parts and "__pycache__" not in p.parts
-          )
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          files = sorted(root / rel for rel in tracked if (root / rel).is_file())
 
           # 1. Zero bare assert across all Python files
           py_files = [p for p in files if p.suffix == ".py"]
