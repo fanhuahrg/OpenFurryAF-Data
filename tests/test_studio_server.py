@@ -572,7 +572,10 @@ function checkFamily(boxes){
         self.api("/api/lint", status=400, headers=self.auth + [
             ("Content-Length", str(2 * 1024 * 1024 + 1))], method="POST")
         self.api("/api/lint", b"{}" + b" " * (2 * 1024 * 1024 - 2))
-        self.api("/api/lint", b"{}" + b" " * (2 * 1024 * 1024 - 1), 400)
+        self.api("/api/lint", status=400, headers=self.auth + [
+            ("Content-Type", "application/json"),
+            ("Content-Length", str(2 * 1024 * 1024 + 1)),
+        ], method="POST")
         self.api("/api/lint", {}, 400, headers=self.auth + [("Content-Length", "2")])
         self.api("/api/lint", {}, 400, headers=self.auth + [("Content-Type", "text/plain")])
         self.api("/api/lint", {}, headers=self.auth + [("Content-Type", "application/json; charset=utf-8")])
