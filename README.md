@@ -39,6 +39,8 @@
 
 ```text
 OpenFurryAF-Data/
+├── LICENSE
+├── ROADMAP.md                         # 项目当前进度、已完成清单与待推进事项
 ├── AGENTS.md                          # AI Agent 协作契约与红线护栏
 ├── skills/
 │   └── ofaf-workflow/SKILL.md         # AI Agent 一键引导“脱敏 → 中文标注 → 质检打包”技能
@@ -65,6 +67,7 @@ OpenFurryAF-Data/
 
 ## 快速阅读入口
 
+- **查看最新进度与待办**：[ROADMAP.md](ROADMAP.md)
 - **普通毛主 / 兽圈朋友快速澄清误解**：[给毛主与兽圈朋友的 60 秒大白话说明](docs/FAQ_for_fursuiters.md)
 - **首次了解 / 评估是否加入共建**：[共建章程与分工](docs/00_charter_and_roles.md) · [三层存储与分级训练治理](docs/05_storage_and_training_governance.md)
 - **发给毛主确认授权**：[授权明白纸与隐私脱敏约定](docs/02_consent_and_privacy.md)
