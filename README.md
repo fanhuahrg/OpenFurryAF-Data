@@ -6,6 +6,12 @@
 
 **跨品牌兽装自动对焦（AF）开放数据规范、AI Agent 友好脱敏标注流程与净室数据基建。**
 
+> **给毛主与兽圈朋友先说一句大白话**：这不是“拿兽装照片喂 AI 画图 / 炼丹”！我们做的是像手机“人脸绿框”、相机原厂“动物眼控对焦”一样的**纯找眼睛坐标技术**——**不画图、不学画风、不认圈名、公开 GitHub 永远 0 张真实原图、毛主随时可撤回**。👉 [60 秒大白话 Q&A（欢迎直接转发给毛主）](docs/FAQ_for_fursuiters.md)
+
+<p align="center">
+  <img src="docs/assets/openfurryaf_for_fursuiters_card.png" alt="给毛主与兽圈朋友：相机眼控对焦 ≠ AI 绘画炼丹" width="100%">
+</p>
+
 `OpenFurryAF-Data` 是一个**平台无关、100% 净室、非生成式**的上游社区数据基础设施项目。采用**「公开规范工具 + 受控私有图片池 + 本机私密授权台账」三层隔离架构**，让兽装摄影师、产品设计师与各品牌相机开发者能够在保护毛主隐私与核心标注资产的前提下高效协作。
 
 ---
@@ -37,6 +43,7 @@ OpenFurryAF-Data/
 ├── skills/
 │   └── ofaf-workflow/SKILL.md         # AI Agent 一键引导“脱敏 → 中文标注 → 质检打包”技能
 ├── docs/
+│   ├── FAQ_for_fursuiters.md          # 给毛主与兽圈朋友的 60 秒大白话说明（相机对焦 ≠ 画图 AI）
 │   ├── 00_charter_and_roles.md        # 共建章程、四条红线与异步角色分工
 │   ├── 01_annotation_sop.md           # Body/Head/Eye 标注规范与 10 大类困难负样本 SOP
 │   ├── 02_consent_and_privacy.md      # 兽装素材授权明白纸、三级准入与脱敏规范
@@ -58,6 +65,7 @@ OpenFurryAF-Data/
 
 ## 快速阅读入口
 
+- **普通毛主 / 兽圈朋友快速澄清误解**：[给毛主与兽圈朋友的 60 秒大白话说明](docs/FAQ_for_fursuiters.md)
 - **首次了解 / 评估是否加入共建**：[共建章程与分工](docs/00_charter_and_roles.md) · [三层存储与分级训练治理](docs/05_storage_and_training_governance.md)
 - **发给毛主确认授权**：[授权明白纸与隐私脱敏约定](docs/02_consent_and_privacy.md)
 - **AI Agent 一键带跑流程**：[AGENTS.md](AGENTS.md) · [skills/ofaf-workflow/SKILL.md](skills/ofaf-workflow/SKILL.md)
