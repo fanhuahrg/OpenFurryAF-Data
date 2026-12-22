@@ -58,3 +58,12 @@
 - [ ] **可选标准开源嵌入后端插件**：在可选依赖 `[dedup]` 下接入 Apache-2.0 / MIT 开源视觉编码器（如 DINOv2 / OpenCLIP）提升大规模跨场次聚类精度
 - [ ] **轻量洁净 PC 预标注工具评估**：当纯干净人工复核框累计过 1,000–1,500 张后，评估基于 Apache-2.0 / MIT 标准高分架构（如 RT-DETR v2 / D-FINE / YOLOX）训练本地预标注插件，配合 `ofaf studio` 审核模式提速 3–5×（附 10% 无预标盲抽监控确认偏误）
 - [ ] **GitHub CI 工作流**：添加轻量 GitHub Actions，在每次 PR 自动跑普通 + `python -O` 全量单测、AST 零裸断言与 LF/清洁度检查
+
+---
+
+## 三、下游消费与跨品牌生态（独立维护）
+
+`OpenFurryAF-Data` 严格保持平台与硬件中立，不绑定单一厂商模型拓扑或固件：
+
+- **Nikon EXPEED 7 机内对焦**：[FurryKON](https://github.com/ye602a/FurryKON)（独立仓，下游参考消费方之一，后续 `V3.5 / V4 / V5` 样本扩充与配比研究拟单向消费本上游规范与合规脱敏池）
+- **Sony / Canon / Fujifilm 等其他品牌**：开放共建，欢迎使用标准 `YOLO / COCO` 导出格式对接并登记生态案例

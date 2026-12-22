@@ -102,4 +102,16 @@ python -O -m openfurryaf_data lint --manifest ../shoot_demo01/raw_manifest.jsonl
 - **Step A（已完成）**：仓库骨架、6 份核心规范与治理文档、JSON Schema、AI Agent 技能契约定稿。
 - **Step B（已完成）**：100% 净室 `ofaf` CLI 核心内核（`ingest / withdraw / import / lint / split-dedup / audit / export` + 外部 Provider SPI）与 `python -O` 全量红队单测。
 - **Step C（已完成）**：[本地浏览器工作台 `ofaf studio`](tools/README.md) 支持多模型对照、快速审核、按需打码和本地打包。
-- **Step D（准备启动）**：发布公开规范和工具到 GitHub，与首批摄影师和相机开发者按[试点手册](docs/04_pilot_playbook.md)开展 380 张漫展与运动照片试点。照片和私密台账不随仓库发布。
+- **Step D（已上线 GitHub，准备试点）**：公开规范、工具与文档已上线 GitHub，接下来与首批摄影师和相机开发者按[试点手册](docs/04_pilot_playbook.md)开展 380 张漫展与运动照片试点。照片和私密台账永不随仓库发布。
+
+---
+
+## 下游消费与跨品牌生态（独立维护）
+
+`OpenFurryAF-Data` 本身**严格保持品牌与硬件中立**；各品牌相机开发者与独立项目可单向消费本规范与工具链，并各自独立维护模型架构、色域适配与固件/运行时逻辑：
+
+| 生态方向 | 独立项目 / 状态 | 与本上游的关系 |
+| :--- | :--- | :--- |
+| **Nikon EXPEED 7 机内对焦** | [FurryKON](https://github.com/ye602a/FurryKON)（独立仓，已实机验证） | 下游参考消费方之一；后续 `V3.5 / V4 / V5` 数据配比迭代拟单向采用本上游规范与合规脱敏池 |
+| **Sony / Canon / Fujifilm 等其他品牌** | 开放共建中 | 欢迎各品牌独立适配项目使用标准 `YOLO / COCO` 导出格式并提 PR 登记 |
+| **跨平台轻量预标注工具** | Phase 2 规划中 | 拟基于纯洁净人工复核框与 Apache-2.0 / MIT 标准架构构建，服务全社区标注提速 |
