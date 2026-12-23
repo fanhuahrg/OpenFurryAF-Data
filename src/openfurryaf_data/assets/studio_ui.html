@@ -982,7 +982,7 @@ function available(parent,child) {
   const count = anns().filter(e => e!==child && e.category==="eye" && e.parent_ann_id===parent.ann_id).length;
   return count<state.annotation_integrity.max_eyes_per_head;
 }
-// 先定唯一最近的父框，再按距离分配名额。最近框已满时不把孤框塞给旁边的角色。
+// 批量整理只接受唯一候选。手绘时保留最近框规则，不把超出名额的孤框塞给旁边的角色。
 function adoptOrphans(target=null,beforeFirst=null) {
   const counts = {head:0,eye:0};
   for (const [childType,parentType] of [["head","body"],["eye","head"]]) {
@@ -993,7 +993,7 @@ function adoptOrphans(target=null,beforeFirst=null) {
       const [parent,second] = candidates(box,parentType);
       if (!parent || (target && target!==parent && target!==child)) continue;
       const d = distance(box,parent);
-      if (second && Math.abs(distance(box,second)-d)<1e-6) continue;
+      if (second && (!target || Math.abs(distance(box,second)-d)<1e-6)) continue;
       pairs.push({child,parent,d});
     }
     for (const {child,parent} of pairs.sort((a,b) => a.d-b.d)) {
@@ -1260,15 +1260,22 @@ function adoptModel(model) {
   if (!boxes.every(({category,bbox_xyxy:b}) => Object.hasOwn(names,category) &&
     Array.isArray(b) && b.length===4 && b.every(n => Number.isFinite(n) && n>=0 && n<=1) &&
     b[0]<b[2] && b[1]<b[3])) return toast("模型框数据无效，未替换标注","warning");
+  if (boxes.some(a => a.adoption_error))
+    return toast("模型归属或属性校验失败，未替换标注。请检查父框、角色编号及属性。","warning");
   remember(true);
   rec.review_status = "draft_auto";
   rec.label_source = "auto_model";
-  rec.annotations = boxes.map((a,i) => newBox(a.category,[...a.bbox_xyxy],i+1));
-  adoptOrphans();
+  rec.annotations = boxes.map((a,i) => ({...newBox(a.category,[...a.bbox_xyxy],i+1),...a.fields}));
+  // 已按图校验的关联直接使用，避免几何推断覆盖原分组或补上有歧义的父框。
+  if (!boxes.some(a => a.fields?.ann_id)) adoptOrphans();
   selected = null;
   showHuman = true;
   setTool("select");
   changed();
+  if (anns().some(a => a.category==="eye" && a.parent_ann_id==null))
+    return toast("待审核 · 有兽眼归属不明确，请选中后按 Tab 指定父头，Ctrl+Z 可撤销。","warning");
+  if (anns().some(a => a.category==="body") && anns().some(a => a.category==="head" && a.parent_ann_id==null))
+    return toast("待审核 · 存在未关联身体的兽头，请复核角色归属，Ctrl+Z 可撤销。","warning");
   toast(`已采纳 ${model.name} 的 ${boxes.length} 个框 · 待审核，Ctrl+Z 可撤销`);
 }
 function setTool(next) {
