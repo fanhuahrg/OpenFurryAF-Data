@@ -25,8 +25,10 @@ from .contracts import (
     validate_portable_filename, write_jsonl_atomic,
 )
 from .errors import ImageIntegrityError, OfaError, PathSafetyError, SchemaValidationError
-from .importers import _category, _classes, _dimensions, _external_id, _index, _json, _objects, _yolo
-from .linter import _policy, _validate_records
+from .importers import (
+    _bind, _category, _classes, _dimensions, _external_id, _flags, _index, _json, _objects, _yolo,
+)
+from .linter import _check_annotations, _policy, _validate_records
 from .provider_spi import load_qc_hints_jsonl, valid_bbox
 
 _UI = Path(__file__).resolve().parent / "assets" / "studio_ui.html"
@@ -260,7 +262,58 @@ def _overlay_box(item, category, box):
             "score": float(score) if score is not None else None, "message": message}
 
 
-def _model_boxes(path, records):
+def _overlay_links(key, rows, boxes, bounds):
+    """Validate per-image links before offering replacement. Keep only editable fields."""
+    labels = []
+    for item, box in zip(rows, boxes, strict=True):
+        attrs = item.get("attributes", {})
+        flags = _flags(attrs) | _flags(item)
+        if flags:
+            box["fields"] = flags
+        labels.append({
+            "ann_id": item.get("ann_id", item.get("id")),
+            "parent_ann_id": item.get("parent_ann_id", attrs.get("parent_ann_id")),
+            "instance_id": item.get("instance_id", attrs.get("instance_id", attrs.get("group_id"))),
+            "category": box["category"], "bbox_xyxy": box["bbox_xyxy"], **flags,
+        })
+    if not any(a["parent_ann_id"] is not None or a["instance_id"] is not None for a in labels):
+        return  # Unstructured detections: Studio may attach only unique candidates.
+
+    # Parent references use image-local ann_id, falling back to the COCO id.
+    # Reserve positive IDs for zero and missing IDs only after collecting forward references.
+    ids = [_external_id(a["ann_id"]) for a in labels if a["ann_id"] is not None]
+    known = set(ids)
+    if len(known) != len(ids):
+        raise SchemaValidationError("模型图内标注编号重复。")
+    zero = max(known, default=0) + 1
+    for i, ann in enumerate(labels, 1):
+        local, parent = ann["ann_id"], ann["parent_ann_id"]
+        ann["ann_id"] = zero + i if local is None else (local or zero)
+        if parent is not None:
+            if _external_id(parent) not in known:
+                raise SchemaValidationError("模型父框不存在。")
+            ann["parent_ann_id"] = parent or zero
+
+    notes = _bind({"image_id": key}, labels, bounds["eye_in_head_expansion_ratio"], strict_ambiguous=False)
+    _validate_edit({"annotations": labels})
+    bodies = [a["instance_id"] for a in labels if a["category"] == "body"]
+    if len(bodies) != len(set(bodies)):
+        raise SchemaValidationError("同一角色具有多个身体框。")
+    # An ambiguous eye may enter a draft, but review still requires a valid parent.
+    pending = {item["ann_id"] for item in notes}
+
+    def check(code, message, aid=None):
+        if code != "INVALID_PARENT" or aid not in pending:
+            raise SchemaValidationError(message)
+
+    _check_annotations(labels, bounds, check, lambda *args: None)
+    editable = {"ann_id", "instance_id", "parent_ann_id"} | _FLAGS
+    for box, ann in zip(boxes, labels, strict=True):
+        box["fields"] = {k: v for k, v in ann.items() if k in editable}
+
+
+def _model_boxes(path, records, bounds):
+    sources = {}
     by_id = {r["image_id"]: r for r in records}
     by_name = {r["file_name"]: r for r in records}
     result = {}
@@ -323,6 +376,7 @@ def _model_boxes(path, records):
                 raise SchemaValidationError("清单图片尺寸无效。")
             box = [x / width, y / height, (x + w) / width, (y + h) / height]
             result.setdefault(rec["image_id"], []).append(_overlay_box(ann, category, box))
+            sources.setdefault(rec["image_id"], []).append(ann)
     else:
         rows = read_jsonl(path)
         if rows and "hint_type" in rows[0]:
@@ -334,12 +388,20 @@ def _model_boxes(path, records):
                 key = match(item)["image_id"]
                 if key in result:
                     raise SchemaValidationError("模型清单中图片重复。")
+                sources[key] = _objects(item, "annotations")
                 result[key] = [_overlay_box(a, _category(a.get("category")), a.get("bbox_xyxy"))
-                               for a in _objects(item, "annotations")]
+                               for a in sources[key]]
+    for key, source in sources.items():
+        try:
+            _overlay_links(key, source, result[key], bounds)
+        except SchemaValidationError:
+            # Keep the comparison layer visible without replacing the user's annotations.
+            for box in result[key]:
+                box["adoption_error"] = True
     return result
 
 
-def _model_overlays(records, specs, hints):
+def _model_overlays(records, specs, hints, bounds):
     if len(specs) + (hints is not None) > len(_MODEL_COLORS):
         raise SchemaValidationError("最多支持 8 个模型对照层（含质检提示），对应快捷键 2–9。")
     models = []
@@ -359,7 +421,7 @@ def _model_overlays(records, specs, hints):
         path = Path(source)
         if ".." in path.parts or path.is_symlink():
             raise PathSafetyError("模型路径不能含上级目录或符号链接。")
-        add(name, _model_boxes(path, records))
+        add(name, _model_boxes(path, records, bounds))
     if hints is not None:
         add("质检提示", {key: [_overlay_box(h, "hint", h.get("bbox_xyxy")) for h in items]
                      for key, items in hints.items()})
@@ -395,7 +457,8 @@ class StudioServer(ThreadingHTTPServer):
         if qc_hints is not None:
             for hint in load_qc_hints_jsonl(qc_hints):
                 self.hints.setdefault(hint["image_id"], []).append(hint)
-        self.overlays = _model_overlays(records, model_labels or [], self.hints if qc_hints is not None else None)
+        self.overlays = _model_overlays(records, model_labels or [],
+                                        self.hints if qc_hints is not None else None, self.bounds)
         self.qc_hint_slot = self.overlays[-1]["slot"] if qc_hints is not None else None
         self.lock = threading.Lock()
         self.token = secrets.token_urlsafe(32)

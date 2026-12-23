@@ -449,6 +449,80 @@ function checkFamily(boxes){
 """, "--model-labels", f"模型A={self.manifest}", "--model-labels", f"模型B={model}",
                         "--qc-hints", self.root / "qc.jsonl")
 
+    def test_ui_overlay_keeps_explicit_parent_and_flags(self):
+        # Eye 33 is inside both heads and closer to 21. Its annotation belongs to 11.
+        boxes = [
+            dict(ann_id=33, category="eye", bbox_xyxy=[.52, .34, .58, .41],
+                 parent_ann_id=11, instance_id=7, occluded=True),
+            dict(ann_id=11, category="head", bbox_xyxy=[.1, .1, .62, .65], instance_id=7),
+            dict(ann_id=21, category="head", bbox_xyxy=[.4, .1, .86, .65], instance_id=8, blurry=True),
+        ]
+        model = self.root / "linked.jsonl"
+        write_jsonl_atomic(model, [{"image_id": IMG, "annotations": boxes}])
+        conflict = self.root / "conflict.jsonl"
+        write_jsonl_atomic(conflict, [{"image_id": IMG, "annotations": [boxes[0] | {"instance_id": 8}, *boxes[1:]]}])
+        self.run_cli_ui(self.manifest, r"""
+  const original=structuredClone(anns());
+  check.equal(modelBoxes(models()[1]).length,3);
+  adoptModel(models()[1]); await flush();
+  check.deepEqual(anns(),original);
+  check.match($("toast").textContent,/未替换/);
+  adoptModel(models()[0]); await flush();
+  const saved=(await api("/api/state")).records[0];
+  check.equal(saved.review_status,"draft_auto");
+  const [eye,left,right]=saved.annotations;
+  check.deepEqual([eye.ann_id,eye.parent_ann_id,eye.instance_id],[33,11,7]);
+  check.equal(left.ann_id,11); check.equal(eye.occluded,true); check.equal(right.blurry,true);
+  key("z",canvas,true); await flush();
+  check.deepEqual((await api("/api/state")).records[0].annotations,original);
+  await shutdown();
+""", "--model-labels", f"linked={model}", "--model-labels", f"conflict={conflict}")
+
+    def test_ui_overlay_ambiguous_eye_needs_manual_parent(self):
+        (self.root / f"{IMG}.txt").write_bytes(
+            b"2 .55 .375 .06 .07\n1 .36 .375 .52 .55\n1 .63 .375 .46 .55\n")
+        self.run_cli_ui(self.manifest, r"""
+  adoptModel(models()[0]); await flush();
+  check.equal(anns()[0].parent_ann_id,null);
+  organize(); check.equal(anns()[0].parent_ann_id,null);
+  key("Enter"); await ready(()=>true);
+  check.equal(index,0); check.match($("toast").textContent,/暂不能通过/);
+  selected=anns()[0].ann_id;
+  key("Tab"); check.equal(anns()[0].parent_ann_id,anns()[2].ann_id);
+  key("Tab"); check.equal(anns()[0].parent_ann_id,anns()[1].ann_id);
+  key("Enter"); await ready(()=>index===1 && picture);
+  const saved=(await api("/api/state")).records[0];
+  check.equal(saved.review_status,"approved");
+  check.equal(saved.annotations[0].parent_ann_id,saved.annotations[1].ann_id);
+  await shutdown();
+""", "--model-labels", f"YOLO={self.root}")
+
+    def test_coco_overlay_resolves_local_ids_per_image(self):
+        path = self.root / "links.json"
+        data = {"images": [{"id": i, "file_name": row["file_name"]} for i, row in enumerate(self.rows)],
+                "categories": [{"id": 1, "name": "head"}, {"id": 2, "name": "eye"}], "annotations": []}
+        for i in range(2):
+            data["annotations"].extend([
+                dict(id=10+i, image_id=i, category_id=2, ann_id=33, bbox=[32, 30, 8, 8],
+                     attributes=dict(parent_ann_id=0, group_id=7, occluded=True)),
+                dict(id=20+i, image_id=i, category_id=1, ann_id=0, bbox=[10, 10, 64, 60], instance_id=7),
+            ])
+        for invalid in ({}, {"parent_ann_id": 21}, {"ann_id": 0}, {"occluded": "false"}):
+            with self.subTest(invalid=invalid):
+                rows = data["annotations"]
+                path.write_text(json.dumps(data | {"annotations": [rows[0] | invalid, *rows[1:]]}), encoding="utf-8")
+                with StudioServer(self.manifest, model_labels=[f"COCO={path}"]) as server:
+                    images = server.state()["model_overlays"][0]["by_image"]
+                for key, boxes in images.items():
+                    if key == IMG and invalid:
+                        self.assertTrue(all(b.get("adoption_error") for b in boxes))
+                        continue
+                    eye, head = (b["fields"] for b in boxes)
+                    self.assertGreater(head["ann_id"], 0)
+                    self.assertEqual(eye["parent_ann_id"], head["ann_id"])
+                    self.assertEqual(eye["instance_id"], 7)
+                    self.assertTrue(eye["occluded"])
+
     def run_cli_ui(self, manifest, actions, *options):
         cmd = [sys.executable, *(["-O"] if sys.flags.optimize else []), "-m", "openfurryaf_data",
                "studio", "--manifest", manifest, "--no-open", "--json", *options]
