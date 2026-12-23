@@ -24,7 +24,7 @@
 
 | 我们提供什么（公开层） | 我们坚决不做什么（红线切割） |
 | :--- | :--- |
-| 统一的 `Body / Head / Eye` 标注规范与 10 大类困难负样本 SOP | **绝不把真实照片上传公开 GitHub**（真实图片仅在 Tier 2 受控池流转） |
+| 统一的 `Body(含头) / Head / Eye` 标注规范与 10 大类困难负样本 SOP | **绝不把真实照片上传公开 GitHub**（真实图片仅在 Tier 2 受控池流转） |
 | **AI Agent 友好工作流**：一句话告诉 Agent 照片路径，自动脱敏并拉起全中文标注工作台 | **绝不用于**任何生成式 AI（不生图、不修图、不学画风、不还原图像） |
 | 面向兽装痛点深度优化的本地浏览器全中文标注与路人打码工作台（`ofaf studio`） | **绝不做**毛主 CN 名称识别 / 实名身份检索库，仅用不可反查匿名集群 ID |
 | 100% 净室入库脱敏、场次防泄漏、匿名降权、有效桶配比审计与 YOLO/COCO 导出 | **不涉及**任何单一品牌的机内固件逆向、NPU 编译、模型烧录或联调 |
@@ -36,6 +36,12 @@
 <p align="center">
   <img src="docs/assets/openfurryaf_3tier_pipeline.png" alt="OpenFurryAF-Data 3-Tier Architecture & Pipeline" width="100%">
 </p>
+
+## 如何贡献、共享与获取兽装标注数据
+
+所有合作素材均须先获毛主同意，原片与授权台账只留在摄影师本地；通过仓库工具（或 AI Agent 一句话引导）在本机完成清 EXIF、匿名重命名并缩至 `2048px` 训练图，再经全中文 `ofaf studio` 标框或极速审核（已有 `YOLO / COCO / X-AnyLabeling` 标注也支持一键同步导入）后提交合池。公开 GitHub 永远不放真实原图，审核通过的脱敏数据仅以只读受控快照包在共建池内共享（严禁外传或用于生成式 AI，毛主随时可凭匿名场次号撤回）；获取方式按需灵活选择——不想折腾训练的可由维护者托管按标准开源架构出权重（如 ONNX），深度参与共建且需针对索尼/佳能/富士等平台定制的开发者可按承诺领取受控快照自训，也可直接用公开工具链独立处理和训练自己的合规素材。
+
+> **对接与参与**：提交脱敏场次包、申请托管训练或加入核心共建，欢迎通过本仓库 [Issues](https://github.com/ye602a/OpenFurryAF-Data/issues) 或开发者 QQ 共建群联系维护者（详见 [三层存储与分级训练治理](docs/05_storage_and_training_governance.md)）。
 
 ---
 
@@ -83,7 +89,18 @@ OpenFurryAF-Data/
 
 ## 快速开始
 
-需要 Python 3.10+、Pillow 10+ 和 NumPy 1.24+。在仓库根目录用 PowerShell 运行以下命令。示例假设已明确取得摄影师与毛主双授权，原片和输出都在仓库外。请按实际授权和场景填写参数，每场使用独立的匿名场次号与输出目录。
+需要 Python 3.10+、Pillow 10+ 和 NumPy 1.24+（跨平台支持 Windows / macOS / Linux，已通过 Ubuntu + Windows 双平台 CI 验证）。示例假设已明确取得摄影师与毛主双授权，原片和输出都在仓库外；请按实际授权和场景填写参数，每场使用独立的匿名场次号与输出目录。
+
+### 推荐方式：直接安装 `ofaf` 命令
+
+```bash
+pip install .
+ofaf ingest --input ../photos --out ../shoot_demo01 --shoot-id shoot_demo01 --consent L1_dual_consent --scene convention_indoor --json
+ofaf studio --manifest ../shoot_demo01/raw_manifest.jsonl
+```
+
+<details>
+<summary>免安装直接运行（PowerShell 备选）</summary>
 
 ```powershell
 $env:PYTHONPATH='src'
@@ -91,19 +108,21 @@ python -O -m openfurryaf_data ingest --input ../photos --out ../shoot_demo01 --s
 python -O -m openfurryaf_data studio --manifest ../shoot_demo01/raw_manifest.jsonl
 ```
 
+</details>
+
 工作台默认只打印本机链接。保留终端，点击完整链接进入标注页。需要自动打开时才加 `--open`，原有 `--no-open` 仍有效。已有预标可在入库时传 `--with-labels` 和 `--label-format`。只想对照时，启动工作台时重复传 `--model-labels 名称=路径`，详见[工具用法](tools/README.md)。
 
 - 按 **`·`**（`1` 左侧的反引号键，也支持 `~`）切换全部模型，**`1`** 切换人工标注，**`2–9`** 逐个切换最多 8 个对照层，含可选的质检提示。
 - `Q / W / E` 画全身、兽头、兽眼，`V` 选择，`Tab` 切父头，`M` 给路人打码，`R` 复位视图。`N` 打开难负例弹窗，弹窗内 `1–9、0` 用于选类。
 - `Enter` 通过并跳到下一张，`X` 退回废片，`?` 查看帮助。完成后点击“打包提交”生成本地场次包，再安全退出。也可以在保存后单独体检。
 
-```powershell
-python -O -m openfurryaf_data lint --manifest ../shoot_demo01/raw_manifest.jsonl --images-dir ../shoot_demo01/images --strict-reviewed --json
+```bash
+ofaf lint --manifest ../shoot_demo01/raw_manifest.jsonl --images-dir ../shoot_demo01/images --strict-reviewed --json
 ```
 
 ## 推进节奏
 
-- **Step A（已完成）**：仓库骨架、6 份核心规范与治理文档、JSON Schema、AI Agent 技能契约定稿。
+- **Step A（已完成）**：仓库骨架、7 份核心规范/治理与毛主说明文档、JSON Schema、AI Agent 技能契约定稿。
 - **Step B（已完成）**：100% 净室 `ofaf` CLI 核心内核（`ingest / withdraw / import / lint / split-dedup / audit / export` + 外部 Provider SPI）与 `python -O` 全量红队单测。
 - **Step C（已完成）**：[本地浏览器工作台 `ofaf studio`](tools/README.md) 支持多模型对照、快速审核、按需打码和本地打包。
 - **Step D（已上线 GitHub，准备试点）**：公开规范、工具与文档已上线 GitHub，接下来与首批摄影师和相机开发者按[试点手册](docs/04_pilot_playbook.md)开展 380 张漫展与运动照片试点。照片和私密台账永不随仓库发布。
